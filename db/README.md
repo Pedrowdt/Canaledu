@@ -59,6 +59,11 @@ antigo que lia `shared_data` continua funcionando.
    categoria faz `ALTER TYPE peca_categoria ADD VALUE` (aditivo e irreversível).
    Aplique depois de `010`/`020`/`022`.
 
+10. `024_espelho_shared_data_uma_vez_por_transacao.sql` — corrige `statement timeout`
+   ao salvar lotes: o espelho em `shared_data` passava a rodar uma vez por item
+   gravado; agora roda uma única vez por transação e só para o Canal Educação.
+   Aplique depois de `013`/`023`. Não altera `fn_salvar_*`.
+
 Nada precisa ser apagado: `shared_data` continua existindo como espelho.
 
 ## Estrutura

@@ -910,15 +910,13 @@ function selecionarSugeridosLimpeza() {
   selectedCodes = new Set(descartar);
   render();
   atualizarBarraLote();
-  if (window.toast) {
-    if (descartar.length === 0) {
-      window.toast(isPecas ? 'Nenhuma peça duplicada encontrada.' : 'Nenhum programa com código duplicado encontrado.');
-    } else {
-      const msg = isPecas
-        ? `${descartar.length} peca${descartar.length === 1 ? ' duplicada marcada' : 's duplicadas marcadas'} (preservando o maior código de cada grupo).`
-        : `${descartar.length} programa${descartar.length === 1 ? ' com código duplicado marcado' : 's com códigos duplicados marcados'}.`;
-      window.toast(msg);
-    }
+  if (descartar.length === 0) {
+    showToast(isPecas ? 'Nenhuma peça duplicada encontrada.' : 'Nenhum programa com código duplicado encontrado.');
+  } else {
+    const msg = isPecas
+      ? `${descartar.length} peca${descartar.length === 1 ? ' duplicada marcada' : 's duplicadas marcadas'} (preservando o maior código de cada grupo).`
+      : `${descartar.length} programa${descartar.length === 1 ? ' com código duplicado marcado' : 's com códigos duplicados marcados'}.`;
+    showToast(msg);
   }
 }
 
@@ -1136,9 +1134,7 @@ function confirmarEdicaoLote() {
   render();
   scheduleSync();
 
-  if (window.toast) {
-    window.toast(`${qtdAlterados} ite${qtdAlterados === 1 ? 'm atualizado' : 'ns atualizados'} em lote com sucesso.`);
-  }
+  showToast(`${qtdAlterados} ite${qtdAlterados === 1 ? 'm atualizado' : 'ns atualizados'} em lote com sucesso.`, false);
 }
 
 /** Quantas peças/programas usam um type ou categoria (mostrado no painel). */
@@ -1201,7 +1197,7 @@ function executarAcaoLote(acao) {
     limparSelecao();
     render();
     scheduleSync();
-    if (window.toast) window.toast(`${qtd} itens excluídos.`);
+    showToast(`${qtd} itens excluídos.`, false);
   } else if (acao === 'ativar') {
     const atualizados = items().map(x => {
       if (selectedCodes.has(x.code)) {
@@ -1214,7 +1210,6 @@ function executarAcaoLote(acao) {
     render();
     scheduleSync();
     const msg = `${qtd} ite${qtd === 1 ? 'm ativado' : 'ns ativados'} (agora visíveis no Roteiro).`;
-    if (window.toast) window.toast(msg);
     showToast(msg, false);
   } else if (acao === 'desativar') {
     if (!confirm(`Tem certeza que deseja desativar ${qtd} ite${qtd === 1 ? 'm' : 'ns'}? Peças desativadas não aparecem no Roteiro.`)) {
@@ -1231,7 +1226,6 @@ function executarAcaoLote(acao) {
     render();
     scheduleSync();
     const msg = `${qtd} ite${qtd === 1 ? 'm desativado' : 'ns desativados'}.`;
-    if (window.toast) window.toast(msg);
     showToast(msg, false);
   }
 }
