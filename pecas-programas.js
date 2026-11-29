@@ -80,6 +80,20 @@ const FUNCAO_LABEL = {
 };
 
 let tiposAtivosEmissora = [];
+// Categorias adicionais da emissora (db/023, painel "Types e Categorias"). Inclui inativas.
+let categoriasEmissora = [];
+const categoriasAtivasEmissora = () => categoriasEmissora.filter(c => c.ativo !== false);
+
+async function carregarCategoriasDaEmissoraAtiva(emissoraId, forcar) {
+  if (typeof EmissoraContext !== 'undefined' && typeof EmissoraContext.carregarCategoriasEmissora === 'function') {
+    try {
+      categoriasEmissora = await EmissoraContext.carregarCategoriasEmissora(supabaseClient, emissoraId, { forcar: !!forcar });
+    } catch (_) { categoriasEmissora = []; }
+  } else {
+    categoriasEmissora = [];
+  }
+  return categoriasEmissora;
+}
 
 function isVinhetaType(tipo) {
   if (typeof EmissoraContext !== 'undefined' && typeof EmissoraContext.isVinhetaType === 'function') {
@@ -387,7 +401,11 @@ async function trocarEmissoraAtiva(novaEmissoraId) {
     const lista = EmissoraContext.getEmissorasCache();
     const ativa = lista.find(e => e.id === novaEmissoraId);
     atualizarBrandingPecas(ativa);
-    if (ativa) await carregarTiposDaEmissoraAtiva(ativa.id, ativa.slug || ativa.nome);
+    if (ativa) {
+      await carregarTiposDaEmissoraAtiva(ativa.id, ativa.slug || ativa.nome);
+      await carregarCategoriasDaEmissoraAtiva(ativa.id);
+    }
+    if (window.TiposCategoriasPainel) window.TiposCategoriasPainel.atualizarBotao();
   }
   if (!novaEmissoraId) return;
   if (window.EmissoraContext) {
@@ -446,6 +464,16 @@ async function startApp(user) {
         }
         atualizarBrandingPecas(ativa);
         await carregarTiposDaEmissoraAtiva(ativa.id, ativa.slug || ativa.nome);
+        await carregarCategoriasDaEmissoraAtiva(ativa.id);
+        if (window.TiposCategoriasPainel) {
+          window.TiposCategoriasPainel.init(supabaseClient, currentUser, {
+            getEmissoraId: () => EmissoraContext.getEmissoraAtivaId(),
+            getEmissoraNome: () => EmissoraContext.getEmissoraAtivaNome(),
+            getUso: usoTipoOuCategoria,
+            getTiposPadrao: () => { const a = EmissoraContext.getEmissoraAtiva(); return EmissoraContext.getTiposPadrao(a ? (a.slug || a.nome) : ''); },
+            onChange: aoAlterarTiposCategorias,
+          });
+        }
                 if (window.AdminPainel && supabaseClient && currentUser) {
           window.AdminPainel.init(supabaseClient, currentUser);
         }
@@ -717,10 +745,16 @@ function allCategoryKeys() {
   const fromCats = [...new Set(pecas.map(p => p.categoria).filter(Boolean))];
   const fromTypes = [...new Set(pecas.filter(p => !p.categoria && p.type).map(p => p.type))];
   const fromConfig = !isEducacao && Array.isArray(tiposAtivosEmissora) ? tiposAtivosEmissora.map(t => t.codigo) : [];
-  return [...new Set([...known, ...fromCats, ...fromTypes, ...fromConfig])];
+  const fromCustom = categoriasAtivasEmissora().map(c => c.codigo);
+  return [...new Set([...known, ...fromCats, ...fromTypes, ...fromConfig, ...fromCustom])];
 }
 function catMeta(cat) {
   if (CATS[cat]) return CATS[cat];
+  const custom = categoriasEmissora.find(c => c.codigo === cat);
+  if (custom) {
+    const cor = custom.cor || '#64748b';
+    return { label: custom.nome || custom.codigo, short: custom.sigla || custom.codigo, text: cor, bg: '#f8fafc', border: cor, dot: cor };
+  }
   const tipo = (Array.isArray(tiposAtivosEmissora) ? tiposAtivosEmissora : []).find(t => t.codigo === cat || t.sigla === cat);
   if (tipo) {
     const cor = tipo.cor || '#3b82f6';
@@ -791,7 +825,7 @@ function renderSidebar(){
   const ativa = typeof EmissoraContext !== 'undefined' ? EmissoraContext.getEmissoraAtiva() : null;
   const slug = (ativa ? (ativa.slug || ativa.nome) : '').toLowerCase();
   const isEducacao = !slug || slug.includes('educa');
-  const visibleKeys = isEducacao ? keys : keys.filter(k => (counts[k] || 0) > 0 || tiposAtivosEmissora.some(t => t.codigo === k));
+  const visibleKeys = isEducacao ? keys : keys.filter(k => (counts[k] || 0) > 0 || tiposAtivosEmissora.some(t => t.codigo === k) || categoriasAtivasEmissora().some(c => c.codigo === k));
   let html = `<button class="cat-btn ${activeCat === 'ALL' ? 'active' : ''}" onclick="setCat('ALL')"><span>Todas</span><span class="cat-count">${pecas.length}</span></button>`;
   for (const k of visibleKeys) {
     const c = catMeta(k);
@@ -1107,7 +1141,34 @@ function confirmarEdicaoLote() {
   }
 }
 
+/** Quantas peças/programas usam um type ou categoria (mostrado no painel). */
+function usoTipoOuCategoria(kind, codigo) {
+  if (kind === 'categoria') {
+    return { pecas: pecas.filter(p => p.categoria === codigo).length, programas: 0 };
+  }
+  return {
+    pecas: pecas.filter(p => p.type === codigo).length,
+    programas: programas.filter(p => p.type === codigo).length,
+  };
+}
+
+/** Chamado pelo painel após criar/editar/excluir: recarrega e redesenha. */
+async function aoAlterarTiposCategorias() {
+  const ativa = typeof EmissoraContext !== 'undefined' ? EmissoraContext.getEmissoraAtiva() : null;
+  if (!ativa) return;
+  if (typeof EmissoraContext.setTiposEmissoraCache === 'function') EmissoraContext.setTiposEmissoraCache(ativa.id, []);
+  await carregarTiposDaEmissoraAtiva(ativa.id, ativa.slug || ativa.nome);
+  await carregarCategoriasDaEmissoraAtiva(ativa.id, true);
+  if (activeCat !== 'ALL' && !allCategoryKeys().includes(activeCat)) activeCat = 'ALL';
+  render();
+}
+
+function abrirTiposCategorias() {
+  if (window.TiposCategoriasPainel) window.TiposCategoriasPainel.abrir();
+}
+
 if (typeof window !== 'undefined') {
+  window.abrirTiposCategorias = abrirTiposCategorias;
   window.openBatchModal = openBatchModal;
   window.isVinhetaType = isVinhetaType;
   window.isProgramaType = isProgramaType;
@@ -1312,6 +1373,12 @@ function openModal(id){
     if (catSelect && !isEducacao && tiposAtivosEmissora.length) {
       catSelect.innerHTML = tiposAtivosEmissora.map(t => `<option value="${escapeHtml(t.codigo)}">${escapeHtml(t.codigo + ' — ' + (t.nome || t.codigo))}</option>`).join('');
     }
+    // Categorias adicionais da emissora (painel Types e Categorias)
+    if (catSelect && typeof catSelect.insertAdjacentHTML === 'function') {
+      Array.from(catSelect.querySelectorAll('option[data-extra]')).forEach(o => o.remove());
+      const extras = categoriasAtivasEmissora().filter(c => !Array.from(catSelect.options || []).some(o => o.value === c.codigo));
+      catSelect.insertAdjacentHTML('beforeend', extras.map(c => `<option data-extra="1" value="${escapeHtml(c.codigo)}">${escapeHtml(c.nome || c.codigo)}</option>`).join(''));
+    }
     const categoryValue = isEducacao ? (p?.categoria || 'CHAMADA_QUENTE') : (p?.categoria || p?.type || tiposAtivosEmissora[0]?.codigo || '');
     if (catSelect) catSelect.value = categoryValue;
 
@@ -1444,7 +1511,8 @@ function saveItem(){
     const dataAlvoEl = document.getElementById('f-data-alvo');
     p = {
       ...p,
-      categoria: isEducacao ? document.getElementById('f-cat').value : p.type,
+      categoria: (isEducacao || categoriasEmissora.some(c => c.codigo === document.getElementById('f-cat').value))
+        ? document.getElementById('f-cat').value : p.type,
       validade: document.getElementById('f-validade').value || '',
       tipoFinalidade: finalidadeEl ? finalidadeEl.value : '',
       dataEstreia: dataAlvoEl ? dataAlvoEl.value : '',
@@ -1657,6 +1725,7 @@ function abrirImportPreview({ fileName, delimiterInfo, rows }) {
       emissora: emissoraSlug,
       emissoraId: emissoraId,
       tipos: tiposAtivosEmissora,
+      categorias: categoriasAtivasEmissora(),
     });
   } else {
     const headers = rows[0].map(h => String(h || "").trim().toUpperCase());
@@ -1897,7 +1966,11 @@ function processImportedRows(rows) {
         ...novo,
         validade: ci.val >= 0 ? String(r[ci.val] || '').trim() : '',
         obs:      ci.obs >= 0 ? String(r[ci.obs] || '').trim() : '',
-        categoria: ci.cat >= 0 ? String(r[ci.cat] || '').trim() : 'IMPORTADO',
+        categoria: ci.cat >= 0
+          ? ((importador && typeof importador.resolverCategoria === 'function')
+              ? importador.resolverCategoria(String(r[ci.cat] || '').trim(), categoriasAtivasEmissora())
+              : String(r[ci.cat] || '').trim())
+          : 'IMPORTADO',
         dias: [], hIni: '', hFim: '', freq: '',
       };
     }

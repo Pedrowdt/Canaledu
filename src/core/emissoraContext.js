@@ -15,6 +15,7 @@
   let emissorasCache = [];
   let emissoraAtivaId = null;
   const tiposCache = {};
+  const categoriasCache = {};
 
   const TIPOS_PADRAO = {
     'canal-gov': [
@@ -193,6 +194,45 @@
     return padroes;
   }
 
+  /**
+   * Categorias personalizadas da emissora (tabela categorias_pecas, migration 023).
+   * Retorna TODAS as linhas (inclusive inativas) — quem consome filtra por `ativo`.
+   * Se a tabela ainda não existir (migration não aplicada) devolve lista vazia.
+   */
+  function setCategoriasEmissoraCache(emissoraId, categorias) {
+    if (!emissoraId) return;
+    categoriasCache[emissoraId] = Array.isArray(categorias) ? categorias.map(c => ({ ...c })) : [];
+  }
+
+  function getCategoriasEmissora(emissoraId) {
+    const id = emissoraId || getEmissoraAtivaId();
+    return (id && categoriasCache[id] ? categoriasCache[id] : []).map(c => ({ ...c }));
+  }
+
+  async function carregarCategoriasEmissora(client, emissoraId, opcoes) {
+    const forcar = !!(opcoes && opcoes.forcar);
+    if (!emissoraId) return [];
+    if (!forcar && categoriasCache[emissoraId]) return getCategoriasEmissora(emissoraId);
+    if (client && typeof client.from === 'function') {
+      try {
+        const { data, error } = await client
+          .from('categorias_pecas')
+          .select('codigo, nome, sigla, cor, ordem, ativo')
+          .eq('emissora_id', emissoraId)
+          .order('ordem')
+          .order('nome');
+        if (!error && Array.isArray(data)) {
+          setCategoriasEmissoraCache(emissoraId, data);
+          return getCategoriasEmissora(emissoraId);
+        }
+      } catch (e) {
+        console.warn('[EmissoraContext] Falha ao consultar categorias de peças:', e);
+      }
+    }
+    setCategoriasEmissoraCache(emissoraId, []);
+    return [];
+  }
+
   function isVinhetaType(tipo, tipos) {
     if (!tipo) return false;
     const t = String(tipo).trim().toUpperCase();
@@ -313,6 +353,9 @@
     setTiposEmissoraCache,
     getTiposEmissora,
     getTiposEmissoraAtiva,
+    setCategoriasEmissoraCache,
+    getCategoriasEmissora,
+    carregarCategoriasEmissora,
     isVinhetaType,
     isProgramaType,
   };

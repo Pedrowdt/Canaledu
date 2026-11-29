@@ -52,6 +52,13 @@ antigo que lia `shared_data` continua funcionando.
    (redefine `fn_salvar_pecas`/`fn_salvar_programas`/`v_pecas_roteiro`/
    `v_programas_roteiro` para reconhecer os campos novos).
 
+9. `023_gerenciar_tipos_categorias_pecas.sql` — painel "Types e Categorias" do
+   módulo Peças e Programas: tabela `categorias_pecas` (categorias adicionais por
+   emissora) e RPCs `fn_tipo_peca_*`/`fn_categoria_peca_*` (criar/editar/excluir,
+   só admin da emissora; exclusão bloqueada se o item estiver em uso). Criar uma
+   categoria faz `ALTER TYPE peca_categoria ADD VALUE` (aditivo e irreversível).
+   Aplique depois de `010`/`020`/`022`.
+
 Nada precisa ser apagado: `shared_data` continua existindo como espelho.
 
 ## Estrutura

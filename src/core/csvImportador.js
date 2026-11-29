@@ -343,6 +343,20 @@
     return isPecas ? "EVNH" : "RPRO";
   }
 
+  /**
+   * Resolve o texto da coluna CATEGORIA para o código de uma categoria
+   * personalizada da emissora (casa por código ou nome, sem acento/caixa).
+   * Sem correspondência, devolve o valor original.
+   */
+  function resolverCategoria(raw, categorias) {
+    const txt = String(raw || '').trim();
+    if (!txt || !Array.isArray(categorias) || categorias.length === 0) return txt;
+    const norm = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+    const alvo = norm(txt);
+    const achada = categorias.find(c => c.ativo !== false && (norm(c.codigo) === alvo || norm(c.nome) === alvo));
+    return achada ? achada.codigo : txt;
+  }
+
   function analisarImportacao({
     rows = [],
     itensExistentes = [],
@@ -351,6 +365,7 @@
     emissora = null,
     emissoraId = null,
     tipos = null,
+    categorias = null,
   }) {
     if (!rows || rows.length < 2) {
       return { valido: false, erro: 'Arquivo vazio ou sem linhas de dados' };
@@ -417,7 +432,7 @@
           ...novoItem,
           validade: ci.val >= 0 ? String(r[ci.val] || '').trim().replace(/^"+|"+$/g, '') : '',
           obs: ci.obs >= 0 ? String(r[ci.obs] || '').trim().replace(/^"+|"+$/g, '') : '',
-          categoria: ci.cat >= 0 ? String(r[ci.cat] || '').trim().replace(/^"+|"+$/g, '') : 'IMPORTADO',
+          categoria: ci.cat >= 0 ? resolverCategoria(String(r[ci.cat] || '').trim().replace(/^"+|"+$/g, ''), categorias) : 'IMPORTADO',
           dias: [],
           hIni: '',
           hFim: '',
@@ -483,6 +498,7 @@
     normalizarSlugEmissora,
     detectarColunas,
     mapearTipo,
+    resolverCategoria,
     analisarImportacao,
   };
 });
