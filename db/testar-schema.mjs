@@ -556,3 +556,138 @@ if (rPecaGov.rows[0]?.funcao !== 'vh_realizacao') {
 }
 
 console.log('022 validado com sucesso ✓\n');
+
+
+// =====================================================
+// 023 — Painel de Types e Categorias por emissora
+// =====================================================
+console.log('--- Testando migration 023_gerenciar_tipos_categorias_pecas.sql ---');
+await db.exec(readFileSync(new URL('./023_gerenciar_tipos_categorias_pecas.sql', import.meta.url), 'utf8'));
+console.log('023 aplicado ✓');
+
+const CE_ID = '00000000-0000-0000-0000-000000000001';
+
+const rCat023 = await db.query(`
+  select public.fn_categoria_peca_salvar('${govId}'::uuid, 'NOVACAT', 'Nova categoria Gov') as res;
+`);
+if (rCat023.rows[0].res?.codigo !== 'NOVACAT') throw new Error('023 falhou: categoria não foi criada pelo admin.');
+console.log('023 admin cria categoria ✓');
+
+const rTipo023 = await db.query(`
+  select public.fn_tipo_peca_salvar('${govId}'::uuid, 'TSTX', 'Type de teste') as res;
+`);
+if (rTipo023.rows[0].res?.codigo !== 'TSTX') throw new Error('023 falhou: type não foi criado pelo admin.');
+await db.query(`
+  select public.fn_salvar_pecas(
+    '[{"code":"023T1","descricao":"PECA COM TYPE NOVO","tempo":"00:00:10","type":"TSTX"}]'::jsonb,
+    '{}'::text[], '${govId}'::uuid);
+`);
+const rExcluiTipo = await db.query(`select public.fn_tipo_peca_excluir('${govId}'::uuid, 'TSTX') as res;`);
+if (rExcluiTipo.rows[0].res?.ok !== false || rExcluiTipo.rows[0].res?.motivo !== 'em_uso') {
+  throw new Error('023 falhou: type em uso foi excluído.');
+}
+console.log('023 recusa excluir type em uso ✓');
+
+// Usuário sem papel de admin não gerencia categorias
+const operadorId = '00000000-0000-0000-0000-000000000003';
+await q(`insert into auth.users (id, email) values ('${operadorId}', 'operador@ebc.gov.br') on conflict do nothing;`);
+await q(`
+  insert into public.usuarios_emissoras (usuario_id, emissora_id, papel, ativo)
+  values ('${operadorId}', '${govId}', 'operador', true) on conflict do nothing;
+`);
+await q(`create or replace function auth.uid() returns uuid language sql stable as $$ select '${operadorId}'::uuid $$;`);
+let bloqueouNaoAdmin = false;
+try {
+  await db.query(`select public.fn_categoria_peca_salvar('${govId}'::uuid, 'OUTRACAT', 'Não deveria') as res;`);
+} catch (e) { bloqueouNaoAdmin = true; }
+await q(`create or replace function auth.uid() returns uuid language sql stable as $$ select '00000000-0000-0000-0000-000000000001'::uuid $$;`);
+if (!bloqueouNaoAdmin) throw new Error('023 falhou: usuário sem papel de admin criou categoria.');
+console.log('023 bloqueia não-admin ✓');
+console.log('023 validado com sucesso ✓\n');
+
+
+// =====================================================
+// 024 — Espelho shared_data uma vez por transação
+// =====================================================
+console.log('--- Testando migration 024_espelho_shared_data_uma_vez_por_transacao.sql ---');
+await db.exec(readFileSync(new URL('./024_espelho_shared_data_uma_vez_por_transacao.sql', import.meta.url), 'utf8'));
+console.log('024 aplicado ✓');
+
+const lote024 = Array.from({ length: 300 }, (_, i) => ({
+  code: `L24${String(i).padStart(4, '0')}`,
+  descricao: `PECA LOTE 024 ${i}`,
+  tempo: '00:00:30',
+  type: 'ECHE',
+}));
+const t0 = Date.now();
+await db.query(`select public.fn_salvar_pecas($1::jsonb, '{}'::text[], '${CE_ID}'::uuid)`, [JSON.stringify(lote024)]);
+const ms024 = Date.now() - t0;
+const rEsp024 = await db.query(`
+  select (select jsonb_array_length(pecas) from public.shared_data where id = 'workspace') as espelho,
+         (select count(*)::int from public.pecas where emissora_id = '${CE_ID}') as tabela;
+`);
+const { espelho, tabela } = rEsp024.rows[0];
+console.log(`024 lote de 300 peças em ${ms024} ms; espelho=${espelho} tabela=${tabela}`);
+if (espelho !== tabela) throw new Error('024 falhou: espelho shared_data diverge da tabela do Canal Educação.');
+
+const antes024 = (await db.query(`select pecas::text as p from public.shared_data where id = 'workspace'`)).rows[0].p;
+await db.query(`
+  select public.fn_salvar_pecas(
+    '[{"code":"024GOV","descricao":"PECA SO DO GOV","tempo":"00:00:10","type":"GVNH"}]'::jsonb,
+    '{}'::text[], '${govId}'::uuid);
+`);
+const depois024 = (await db.query(`select pecas::text as p from public.shared_data where id = 'workspace'`)).rows[0].p;
+if (antes024 !== depois024) throw new Error('024 falhou: gravar em outra emissora alterou o espelho do Canal Educação.');
+console.log('024 gravação em outra emissora não toca shared_data ✓');
+console.log('024 validado com sucesso ✓\n');
+
+
+// =====================================================
+// 025 — Categoria por emissora e user_data.grade_publicada
+// =====================================================
+console.log('--- Testando migration 025_categoria_por_emissora_e_grade_publicada.sql ---');
+const sql025 = readFileSync(new URL('./025_categoria_por_emissora_e_grade_publicada.sql', import.meta.url), 'utf8');
+await db.exec(sql025);
+await db.exec(sql025); // idempotente
+console.log('025 aplicado (2x) ✓');
+
+await db.query(`
+  select public.fn_salvar_pecas(
+    '[{"code":"025GOV","descricao":"PECA GOV NOVACAT","tempo":"00:00:10","type":"GVNH","categoria":"NOVACAT"}]'::jsonb,
+    '{}'::text[], '${govId}'::uuid);
+`);
+await db.query(`
+  select public.fn_salvar_pecas(
+    '[{"code":"025CE","descricao":"PECA CE COM CATEGORIA DO GOV","tempo":"00:00:10","type":"ECHE","categoria":"NOVACAT"}]'::jsonb,
+    '{}'::text[], '${CE_ID}'::uuid);
+`);
+const rCat025 = await db.query(`select code, categoria::text as categoria from public.pecas where code in ('025GOV','025CE') order by code`);
+const cat025 = Object.fromEntries(rCat025.rows.map(r => [r.code, r.categoria]));
+console.log('025 categorias gravadas:', cat025);
+if (cat025['025GOV'] !== 'NOVACAT') throw new Error('025 falhou: categoria própria da emissora foi recusada.');
+if (cat025['025CE'] !== 'OUTROS') throw new Error('025 falhou: categoria de outra emissora vazou para o Canal Educação.');
+
+// Peça legada com categoria "estrangeira" continua editável sem perder a categoria
+await q(`
+  begin;
+  -- simula dado legado gravado antes da 025 (sem disparar triggers)
+  set local session_replication_role = replica;
+  update public.pecas set categoria = 'NOVACAT' where code = '025CE';
+  commit;
+`);
+const rv025 = (await db.query(`select row_version from public.pecas where code = '025CE'`)).rows[0].row_version;
+await db.query(`select public.fn_salvar_pecas($1::jsonb, '{}'::text[], '${CE_ID}'::uuid)`, [JSON.stringify([
+  { code: '025CE', descricao: 'LEGADA EDITADA', tempo: '00:00:10', type: 'ECHE', categoria: 'NOVACAT', row_version: rv025 },
+])]);
+const rLegada = await db.query(`select categoria::text as c, descricao from public.pecas where code = '025CE'`);
+if (rLegada.rows[0].descricao !== 'LEGADA EDITADA') throw new Error('025 falhou: edição da peça legada não foi gravada.');
+if (rLegada.rows[0].c !== 'NOVACAT') throw new Error('025 falhou: editar descrição alterou a categoria legada.');
+console.log('025 categoria por emissora ✓');
+
+const rCol025 = await db.query(`
+  select column_name from information_schema.columns
+   where table_schema = 'public' and table_name = 'user_data' and column_name = 'grade_publicada';
+`);
+if (rCol025.rows.length !== 1) throw new Error('025 falhou: coluna user_data.grade_publicada não existe.');
+console.log('025 coluna user_data.grade_publicada ✓');
+console.log('025 validado com sucesso ✓\n');

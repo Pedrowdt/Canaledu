@@ -229,10 +229,10 @@
   /**
    * Reconstitui os blocos a partir de gradeByDay / gradeOrderByDay salvos.
    */
+  // Normalização canônica de títulos (fonte única). GradeRoteiroSyncCore e
+  // GradeImportador delegam para cá. Não delegar de volta: com os dois
+  // módulos carregados no navegador isso virava recursão infinita.
   function normalizarTituloGrade(valor) {
-    if (typeof GradeRoteiroSyncCore !== 'undefined' && typeof GradeRoteiroSyncCore.normalizarTituloCatalogo === 'function') {
-      return GradeRoteiroSyncCore.normalizarTituloCatalogo(valor);
-    }
     if (!valor) return '';
     let s = String(valor)
       .normalize('NFD').replace(/[̀-ͯ]/g, '')

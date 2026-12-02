@@ -64,6 +64,13 @@ antigo que lia `shared_data` continua funcionando.
    gravado; agora roda uma única vez por transação e só para o Canal Educação.
    Aplique depois de `013`/`023`. Não altera `fn_salvar_*`.
 
+11. `025_categoria_por_emissora_e_grade_publicada.sql` — (a) trigger em `pecas`
+   que só aceita categoria padrão do sistema ou cadastrada em `categorias_pecas`
+   da mesma emissora; categoria de outra emissora vira `OUTROS` (peças legadas
+   que ninguém editou não mudam). (b) cria `user_data.grade_publicada`, usada
+   pelo "Salvar e Publicar" do Editor de Grade. Aditivo e idempotente.
+   Aplique depois de `023`/`024`.
+
 Nada precisa ser apagado: `shared_data` continua existindo como espelho.
 
 ## Estrutura

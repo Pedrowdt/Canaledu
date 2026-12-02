@@ -7205,25 +7205,53 @@
       .trim();
   }
 
+  // Usa a mesma normalização da sincronização Grade→Roteiro
+  // (GradeEditorCore.normalizarTituloGrade), para que um programa que casa
+  // com o acervo na importação também case na sincronização, e vice-versa.
+  function obterNormalizadorCanonico() {
+    if (GradeEditorCore && typeof GradeEditorCore.normalizarTituloGrade === 'function') {
+      return GradeEditorCore.normalizarTituloGrade;
+    }
+    const g = typeof globalThis !== 'undefined' ? globalThis : null;
+    if (g && g.GradeEditorCore && typeof g.GradeEditorCore.normalizarTituloGrade === 'function') {
+      return g.GradeEditorCore.normalizarTituloGrade;
+    }
+    return null;
+  }
+
   function normalizarTituloCatalogo(valor) {
-    let s = String(valor || '')
-      .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    const canonico = obterNormalizadorCanonico();
+    if (canonico) return canonico(valor);
+    // Fallback (Node/testes sem GradeEditorCore global): cópia fiel de
+    // GradeEditorCore.normalizarTituloGrade. O teste
+    // gravacaoNuvemENormalizacao.test.mjs exige resultado idêntico.
+    if (!valor) return '';
+    let s = String(valor)
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
       .toUpperCase();
-    // Remove prefixos como PGM, PROGRAMA, INTPGM, INTERPROGRAMA
-    s = s.replace(/^\s*(?:PGM|PROGRAMA|INTPGM|INTERPROGRAMA)\s+/i, '');
-    // Remove sufixos de canal/emissora
-    s = s.replace(/\s*[-–—]?\s*CANAL\s+EDUCACAO.*$/i, '');
-    s = s.replace(/\s*[-–—]?\s*TV\s+BRASIL.*$/i, '');
-    s = s.replace(/\s*[-–—]?\s*CANAL\s+GOV.*$/i, '');
-    // Remove temporada/episodio/bloco/sufixos comuns
+
+    s = s.replace(/&/g, ' E ');
+    s = s.replace(/^\s*(?:PGM|PROGRAMA|INTPGM|INTERPROGRAMA|RPRO|GPRO|IPRO)\b(?:\s*[-–—:]\s*|\s+)/i, '');
     s = s.replace(/\s*-?\s*T\s*\d+\s*EP\s*\d+.*$/i, '');
     s = s.replace(/\s*-?\s*EP\s*\d+.*$/i, '');
-    s = s.replace(/\s*-?\s*BL\s*\d+.*$/i, '');
-    s = s.replace(/\s*_\d+$/g, ''); // Sufixos _1, _2 de blocos do acervo
+    s = s.replace(/\s*-?\s*BL\s*0*\d+.*$/i, '');
+    s = s.replace(/\s*\[\s*\d+\s*[ªaº°]?\s*\]/gi, '');
+    s = s.replace(/\s*\[[^\]]*\]/g, '');
+    s = s.replace(/\s*\(REPRISE\)/gi, '');
     s = s.replace(/\s*\([^)]*\)\s*$/g, '');
-    s = s.replace(/\s*\d+\s*['’]\s*$/g, '');
-    // Normaliza pontuação e espaços para chave limpa
+    s = s.replace(/\s*\d+\s*['’]\s*/g, ' ');
+    s = s.replace(/_\d+\b/g, ' ');
+
+    const semCanal = s.replace(/\s*[-–—:]?\s*(?:CANAL\s+EDUCACAO|TV\s+BRASIL(?:\s+INTERNACIONAL)?|CANAL\s+GOV|TVBI)\b.*$/i, '');
+    if (semCanal.trim()) s = semCanal;
+
     s = s.replace(/[^A-Z0-9]/g, ' ').replace(/\s+/g, ' ').trim();
+
+    const CONECTIVOS = new Set(['E', 'DE', 'DA', 'DO', 'DAS', 'DOS']);
+    const palavras = s.split(' ').filter(p => p && !CONECTIVOS.has(p));
+    if (palavras.length > 0) {
+      s = palavras.join(' ');
+    }
     return s;
   }
 
@@ -8291,6 +8319,7 @@
     parseGradeMatriz,
     normalizarDiaSemana,
     normalizarHorario,
+    normalizarTituloCatalogo,
     formatDurationHuman,
     calcularMetricasDia,
     calcularResumoOperacional,

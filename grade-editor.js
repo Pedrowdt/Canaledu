@@ -457,6 +457,9 @@
     try {
       if (isDirty && typeof window.salvarGrade === 'function') {
         await window.salvarGrade();
+        // salvarGrade mantém isDirty=true quando a nuvem recusou a gravação.
+        // Recarregar agora traria a grade antiga da nuvem por cima da local.
+        if (isDirty) throw new Error('a grade não foi enviada à nuvem; nada foi recarregado');
       }
       await carregarDadosEmissora();
       setSyncStatus('Sincronizado ✓');
@@ -2552,22 +2555,32 @@
     localStorage.setItem(storageKey, JSON.stringify(saved));
 
     // Sincroniza com Supabase se usuário estiver logado
-    if (supabaseClient && currentUser) {
+    let falhaNuvem = null;
+    if (supabaseClient && currentUser && emissoraId) {
       try {
-        if (emissoraId) {
-          await supabaseClient.from('user_data').upsert({
-            user_id: currentUser.id,
-            emissora_id: emissoraId,
-            grade_by_day: gradeByDay,
-            grade_order_by_day: gradeOrderByDay,
-            grade_recorrencia: recurrenceState,
-            grade_publicada: publicacao ? publicacao.info : null,
-            updated_at: new Date().toISOString(),
-          }, { onConflict: 'user_id, emissora_id' });
-        }
+        const payload = {
+          user_id: currentUser.id,
+          emissora_id: emissoraId,
+          grade_by_day: gradeByDay,
+          grade_order_by_day: gradeOrderByDay,
+          grade_recorrencia: recurrenceState,
+          grade_publicada: publicacao ? publicacao.info : null,
+          updated_at: new Date().toISOString(),
+        };
+        falhaNuvem = await persistirGradeNaNuvem(supabaseClient, payload);
       } catch (err) {
-        console.warn('Falha ao persistir grade no Supabase:', err);
+        falhaNuvem = err;
       }
+      if (falhaNuvem) console.warn('Falha ao persistir grade no Supabase:', falhaNuvem);
+    }
+
+    if (falhaNuvem) {
+      // A grade ficou salva neste navegador, mas NÃO chegou à nuvem.
+      // Antes a tela dizia "Salvo e Publicado" mesmo assim.
+      isDirty = true;
+      setSyncStatus('Salvo só neste navegador (falha na nuvem)');
+      showToast(`Grade salva neste navegador, mas não foi enviada à nuvem: ${falhaNuvem.message || falhaNuvem}. Tente salvar de novo.`, 'error');
+      return;
     }
 
     isDirty = false;
@@ -2577,6 +2590,26 @@
       : 'Grade semanal salva com sucesso! Disponível no Roteiro.';
     showToast(msg, 'success');
   };
+
+  // Grava a grade em user_data e devolve o erro (ou null em caso de sucesso).
+  // supabase-js devolve { error } em vez de lançar exceção. Se o banco ainda
+  // não tem a coluna grade_publicada (migration 025 pendente), tenta de novo
+  // sem ela para não perder a grade.
+  async function persistirGradeNaNuvem(client, payload) {
+    let r = await client.from('user_data').upsert(payload, { onConflict: 'user_id,emissora_id' });
+    const erro = r && r.error;
+    if (erro && /grade_publicada/i.test(String(erro.message || '') + String(erro.details || ''))) {
+      const semPublicada = Object.assign({}, payload);
+      delete semPublicada.grade_publicada;
+      r = await client.from('user_data').upsert(semPublicada, { onConflict: 'user_id,emissora_id' });
+    }
+    if (r && r.error) {
+      const e = new Error(r.error.message || r.error.details || r.error.code || 'erro no servidor');
+      e.supabase = r.error;
+      return e;
+    }
+    return null;
+  }
 
   window.publicarGradeParaRoteiros = function () {
     return window.salvarGrade();

@@ -55,6 +55,19 @@ const SCRIPTS_TO_LOAD = [
 ];
 
 let supabaseClient = null;
+
+// supabase-js NÃO lança exceção quando a gravação falha (RLS, sessão
+// expirada, coluna inexistente, timeout): devolve { error }. Sem checar,
+// a tela mostrava "Sincronizado ✓" e a marca de pendência era apagada.
+function exigirSemErro(resultado, contexto) {
+  if (resultado && resultado.error) {
+    const err = resultado.error;
+    const e = new Error(`${contexto}: ${err.message || err.details || err.code || 'erro desconhecido'}`);
+    e.supabase = err;
+    throw e;
+  }
+  return resultado;
+}
 let currentUser = null;
 let scriptsLoaded = false;
 let _origGetItem = typeof Storage !== 'undefined' ? Storage.prototype.getItem : null;
@@ -289,7 +302,7 @@ async function fetchAndMergeCloudData(user) {
     merged.gradeOrder      = localRaw.gradeOrder || {};
     merged.gradeOrderByDay = localRaw.gradeOrderByDay || {};
 
-    await supabaseClient.from('shared_data').upsert({
+    const rSeed = await supabaseClient.from('shared_data').upsert({
       id: WORKSPACE_ID,
       pecas: merged.pecas,
       programas: merged.programas,
@@ -297,6 +310,7 @@ async function fetchAndMergeCloudData(user) {
       updated_by: user.id,
       updated_at: new Date().toISOString(),
     });
+    if (rSeed && rSeed.error) console.warn('cloud-sync: falha ao semear shared_data', rSeed.error);
 
     gravarLocal('roteiroRegras', JSON.stringify(localRegras));
   } else {
@@ -379,7 +393,7 @@ async function fetchAndMergeCloudData(user) {
   if (!userRow) {
     const emissoraUpsertId = (typeof EmissoraContext !== 'undefined' && EmissoraContext.getEmissoraAtivaId)
       ? EmissoraContext.getEmissoraAtivaId() : '00000000-0000-0000-0000-000000000001';
-    await supabaseClient.from('user_data').upsert({
+    const rIni = await supabaseClient.from('user_data').upsert({
       user_id: user.id,
       emissora_id: emissoraUpsertId,
       roteiros: merged.roteiros,
@@ -389,7 +403,14 @@ async function fetchAndMergeCloudData(user) {
       grade_order: merged.gradeOrder,
       grade_order_by_day: merged.gradeOrderByDay,
       updated_at: new Date().toISOString(),
-    });
+    }, { onConflict: 'user_id,emissora_id' });
+    if (rIni && rIni.error) {
+      // Não derruba o boot: os dados locais seguem valendo e ficam
+      // marcados como pendentes para o próximo push tentar de novo.
+      console.warn('cloud-sync: falha ao criar user_data inicial', rIni.error);
+      marcarSyncPendente();
+      setSyncStatus('Falha ao sincronizar: ' + (rIni.error.message || 'erro no servidor'));
+    }
   } else if (localVenceRoteiro) {
     // O local venceu porque o push anterior não foi confirmado — tenta
     // enviar de novo agora, em vez de esperar a próxima edição do usuário
@@ -466,7 +487,7 @@ async function pushToCloud() {
 
   setSyncStatus('Sincronizando...');
   try {
-    await supabaseClient
+    const rRegras = await supabaseClient
       .from('shared_data')
       .update({
         // pecas/programas NÃO vão mais daqui: o cadastro relacional
@@ -479,18 +500,29 @@ async function pushToCloud() {
         updated_at: new Date().toISOString(),
       })
       .eq('id', WORKSPACE_ID);
+    exigirSemErro(rRegras, 'regras (shared_data)');
 
-    let uQuery = supabaseClient.from('user_data').update({
-        roteiros: app.roteiros || {},
-        pecas_dia: app.pecasDia || {},
-        grade: app.grade || {},
-        grade_by_day: app.gradeByDay || {},
-        grade_order: app.gradeOrder || {},
-        grade_order_by_day: app.gradeOrderByDay || {},
-        updated_at: new Date().toISOString(),
-      }).eq('user_id', currentUser.id);
-    if (emissoraPushId) uQuery = uQuery.eq('emissora_id', emissoraPushId);
-    await uQuery;
+    const dadosUsuario = {
+      roteiros: app.roteiros || {},
+      pecas_dia: app.pecasDia || {},
+      grade: app.grade || {},
+      grade_by_day: app.gradeByDay || {},
+      grade_order: app.gradeOrder || {},
+      grade_order_by_day: app.gradeOrderByDay || {},
+      updated_at: new Date().toISOString(),
+    };
+    let rUser;
+    if (emissoraPushId) {
+      // upsert em vez de update: se a linha desta emissora ainda não existe,
+      // o update afetava zero linhas e mesmo assim "dava certo".
+      rUser = await supabaseClient.from('user_data').upsert(
+        Object.assign({ user_id: currentUser.id, emissora_id: emissoraPushId }, dadosUsuario),
+        { onConflict: 'user_id,emissora_id' }
+      );
+    } else {
+      rUser = await supabaseClient.from('user_data').update(dadosUsuario).eq('user_id', currentUser.id);
+    }
+    exigirSemErro(rUser, 'roteiro (user_data)');
 
     if (window.CadastroSync) await CadastroSync.flush().catch(() => {});
     if (window.CanalLog) CanalLog.registrar('roteiro_sincronizado', { grade: Object.keys(app.grade || {}).length });
@@ -503,7 +535,9 @@ async function pushToCloud() {
   } catch (e) {
     console.warn('cloud-sync: falha ao sincronizar', e);
     if (window.CanalLog) CanalLog.registrar('roteiro_sync_falhou', { mensagem: e.message || String(e) }, { nivel: 'error' });
-    setSyncStatus('Falha ao sincronizar (verifique a internet)');
+    setSyncStatus(e && e.supabase
+      ? 'Falha ao sincronizar: ' + (e.supabase.message || 'erro no servidor')
+      : 'Falha ao sincronizar (verifique a internet)');
   } finally {
     _pushInFlight = false;
   }
