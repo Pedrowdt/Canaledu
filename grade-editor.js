@@ -81,11 +81,14 @@
     if (window.GradeEditorCore && typeof window.GradeEditorCore.timeToSec === "function") {
       return window.GradeEditorCore.timeToSec(t);
     }
-    if (!t) return 0;
-    const parts = String(t).trim().split(/[:;]/).map(Number);
-    if (parts.length >= 3) return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
-    if (parts.length === 2) return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60;
-    return 0;
+    const T = (typeof globalThis !== 'undefined' && globalThis.TempoCore) || null;
+    if (T && typeof T.horarioParaSeg === 'function') return T.horarioParaSeg(t);
+    // Reserva idêntica a src/core/tempoCore.js#horarioParaSeg (ver tempoCoreUnico.test.mjs).
+    if (t === null || t === undefined || t === '') return 0;
+    const parts = String(t).trim().split(/[:;]/).slice(0, 3).map(p => Number(p) || 0);
+    if (parts.length < 2) return 0;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return parts[0] * 3600 + parts[1] * 60;
   }
 
   function secToTime(s) {
@@ -382,6 +385,10 @@
       }
     }
 
+    // Grade única da emissora (migration 027): semanas e filas compartilhadas
+    // entre todos os operadores. Sem a migration, segue só com o que há acima.
+    await carregarGradeCompartilhada(saved, emissoraId);
+
     blocksByDay = { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
 
     if (isCanalEdu && programas.length === 0 && typeof GRADE_BASE !== 'undefined') {
@@ -405,7 +412,7 @@
     const chaveInicial = obterChaveSemanaAtual(saved);
     if (!saved.gradesPorSemana) saved.gradesPorSemana = {};
 
-    if (saved.gradesPorSemana[chaveInicial] && Array.isArray(saved.gradesPorSemana[chaveInicial][1]) && saved.gradesPorSemana[chaveInicial][1].length > 0) {
+    if (semanaTemGradeSalva(saved.gradesPorSemana[chaveInicial])) {
       blocksByDay = JSON.parse(JSON.stringify(saved.gradesPorSemana[chaveInicial]));
     } else if (Object.keys(saved.gradesPorSemana).length > 0) {
       // Quando abrir uma semana que ainda não foi criada, ela deve iniciar limpa!
@@ -426,7 +433,7 @@
           blocksByDay[dow] = window.GradeEditorCore.generateBaseSlots(6, 30);
         }
       }
-      if (blocksByDay[1] && blocksByDay[1].length > 0) {
+      if (semanaTemGradeSalva(blocksByDay)) {
         saved.gradesPorSemana[chaveInicial] = JSON.parse(JSON.stringify(blocksByDay));
         try { localStorage.setItem(storageKey, JSON.stringify(saved)); } catch (_) {}
       }
@@ -441,6 +448,80 @@
     setSyncStatus('Pronto');
   }
 
+
+  function gradeCompartilhadaCore() {
+    return (typeof window !== 'undefined' && window.GradeCompartilhadaCore) || null;
+  }
+
+  async function carregarGradeCompartilhada(saved, emissoraId) {
+    const Core = gradeCompartilhadaCore();
+    if (!Core || !supabaseClient || !currentUser || !emissoraId) return;
+    try {
+      const semanas = await Core.carregarSemanas(supabaseClient, emissoraId);
+      if (semanas.ok) {
+        const resumo = Core.mesclarSemanasNoSaved(saved, semanas.linhas);
+        if (resumo.mantidasLocais.length) {
+          showToast(`Semana(s) ${resumo.mantidasLocais.join(', ')} com alterações ainda não enviadas à nuvem foram mantidas neste navegador. Salve para publicá-las.`, 'warning');
+        }
+      } else if (semanas.erro) {
+        console.warn('Falha ao carregar a grade compartilhada da emissora:', semanas.erro);
+      }
+      const estado = await Core.carregarEstado(supabaseClient, emissoraId);
+      if (estado.ok && estado.recorrencia && typeof estado.recorrencia === 'object') {
+        recurrenceState = { slots: {}, episodeQueues: {}, dateExceptions: {}, ...estado.recorrencia };
+        localStorage.setItem(getRecurrenceStorageKey(), JSON.stringify(recurrenceState));
+      } else if (estado.erro) {
+        console.warn('Falha ao carregar as filas compartilhadas da emissora:', estado.erro);
+      }
+      localStorage.setItem(getStorageKey(), JSON.stringify(saved));
+    } catch (err) {
+      console.warn('Falha ao carregar a grade compartilhada da emissora:', err);
+    }
+  }
+
+  // Grava a semana ativa e as filas na grade única da emissora.
+  // Devolve null (ok ou banco sem a migration 027) ou um Error.
+  async function persistirGradeCompartilhada(saved, emissoraId, gradeBlocksByDay, publicacaoInfo) {
+    const Core = gradeCompartilhadaCore();
+    if (!Core || !supabaseClient || !currentUser || !emissoraId) return null;
+    const chave = obterChaveSemanaAtual(saved);
+    if (!chave || chave === 'default') return null;
+    if (!saved.gradesPorSemanaMeta) saved.gradesPorSemanaMeta = {};
+    const meta = saved.gradesPorSemanaMeta[chave] || {};
+    meta.pendente = true;
+    saved.gradesPorSemanaMeta[chave] = meta;
+    const email = currentUser.email || null;
+
+    let r = await Core.salvarSemana(supabaseClient, {
+      emissoraId, semanaInicio: chave, blocos: gradeBlocksByDay,
+      publicada: publicacaoInfo || null, versaoBase: meta.versao || 0, email,
+    });
+    if (r.conflito) {
+      const quem = r.conflito.atualizadoPorEmail || 'outro operador';
+      const quando = r.conflito.atualizadoEm ? new Date(r.conflito.atualizadoEm).toLocaleString('pt-BR') : 'há pouco';
+      const sobrescrever = confirm(`Esta semana foi alterada por ${quem} em ${quando}, depois que você a abriu.\n\nOK = substituir pela SUA versão\nCancelar = manter a versão dele (clique em Sincronizar para carregá-la)`);
+      if (!sobrescrever) {
+        return new Error(`a semana foi alterada por ${quem}; sua versão ficou só neste navegador`);
+      }
+      r = await Core.salvarSemana(supabaseClient, {
+        emissoraId, semanaInicio: chave, blocos: gradeBlocksByDay,
+        publicada: publicacaoInfo || null, versaoBase: r.conflito.versao || 0, email,
+      });
+    }
+    if (r.indisponivel) return null;
+    if (!r.ok) return r.erro || new Error(r.conflito ? 'a semana mudou de novo durante a gravação' : 'falha ao gravar a grade da emissora');
+
+    saved.gradesPorSemanaMeta[chave] = {
+      versao: r.versao, atualizadoEm: r.atualizadoEm || new Date().toISOString(),
+      atualizadoPorEmail: email, pendente: false,
+    };
+    if (!saved.gradesPublicadasPorSemana) saved.gradesPublicadasPorSemana = {};
+    if (publicacaoInfo) saved.gradesPublicadasPorSemana[chave] = { info: publicacaoInfo, blocks: gradeBlocksByDay };
+
+    const est = await Core.salvarEstado(supabaseClient, emissoraId, recurrenceState, email);
+    if (!est.ok && !est.indisponivel) return est.erro || new Error('falha ao gravar as filas da emissora');
+    return null;
+  }
 
   window.sincronizarGradeManualmente = async function () {
     if (!supabaseClient || !currentUser) {
@@ -1154,6 +1235,19 @@
     return false;
   }
 
+  // Semana guardada existe? Checa os 7 dias (antes só a segunda-feira).
+  function semanaTemGradeSalva(semana) {
+    if (window.GradeEditorCore && typeof window.GradeEditorCore.semanaTemGradeSalva === 'function') {
+      return window.GradeEditorCore.semanaTemGradeSalva(semana);
+    }
+    if (!semana || typeof semana !== 'object') return false;
+    for (let dow = 0; dow <= 6; dow++) {
+      if (Array.isArray(semana[dow]) && semana[dow].length > 0) return true;
+    }
+    return false;
+  }
+
+
   function obterResumoSemanaAtiva(savedContext) {
     const utils = (typeof window !== "undefined" && window.SemanaUtils) ? window.SemanaUtils : ((typeof SemanaUtils !== "undefined") ? SemanaUtils : null);
     if (!utils) return null;
@@ -1180,7 +1274,7 @@
     if (!saved) return;
     if (!saved.gradesPorSemana) saved.gradesPorSemana = {};
     const chave = obterChaveSemanaAtual(saved);
-    if (saved.gradesPorSemana[chave] && Array.isArray(saved.gradesPorSemana[chave][1]) && saved.gradesPorSemana[chave][1].length > 0) {
+    if (semanaTemGradeSalva(saved.gradesPorSemana[chave])) {
       blocksByDay = JSON.parse(JSON.stringify(saved.gradesPorSemana[chave]));
     } else {
       // Quando mudar de semana e ainda não houver grade definida, ela aparece limpa!
@@ -2568,9 +2662,14 @@
           updated_at: new Date().toISOString(),
         };
         falhaNuvem = await persistirGradeNaNuvem(supabaseClient, payload);
+        if (!falhaNuvem) {
+          falhaNuvem = await persistirGradeCompartilhada(saved, emissoraId, gradeBlocksByDay, publicacao ? publicacao.info : null);
+        }
       } catch (err) {
         falhaNuvem = err;
       }
+      // Guarda versão/pendência da semana (gradesPorSemanaMeta) mesmo em caso de falha.
+      localStorage.setItem(storageKey, JSON.stringify(saved));
       if (falhaNuvem) console.warn('Falha ao persistir grade no Supabase:', falhaNuvem);
     }
 

@@ -1,4 +1,5 @@
 // src/core/normalize.js
+import TempoCore from './tempoCore.js';
 // Helpers puros de texto/tempo compartilhados pelo cadastro (Peças e Programas)
 // e pela confecção de roteiros. Sem dependência de DOM — testável em Node.
 
@@ -64,11 +65,7 @@ export function sortBlocks(blocks) {
 
 /** "HH:MM:SS" | "MM:SS" -> segundos. */
 export function timeToSec(t) {
-  if (!t) return 0;
-  const parts = String(t).split(':').map(Number);
-  if (parts.length === 3) return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
-  if (parts.length === 2) return (parts[0] || 0) * 60 + (parts[1] || 0);
-  return 0;
+  return TempoCore.duracaoParaSeg(t);
 }
 
 /** segundos -> "HH:MM:SS" (com wrap de 24h, pois o roteiro cruza a madrugada). */

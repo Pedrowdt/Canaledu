@@ -386,20 +386,17 @@ function saveState() {
 // =====================================================
 /** Converte string de tempo "HH:MM:SS" ou "H:MM:SS" em número total de segundos. Ex: "06:30:00" → 23400. */
 function timeToSec(t) {
-  if (!t) return 0;
-  // Usa só os 3 primeiros segmentos numéricos separados por ":" ou ";"
-  // (descarta sufixo extra, ex.: timecode de quadros "HH:MM:SS:FF" ou
-  // drop-frame "HH:MM:SS;FF"), em vez de deixá-lo virar parte do parsing.
-  const raw = String(t).trim();
-  const parts = raw.split(/[:;]/).slice(0, 3).map(p => parseInt(p, 10));
-  // Se qualquer segmento não for um número válido, o valor está malformado.
-  // Retorna 0 em vez de propagar NaN, que envenenaria totalDuration() e
-  // toda a barra de horários do roteiro (total e horário de fim viravam
-  // "NaN:NaN:NaN" mesmo com a contagem de itens correta).
-  if (parts.some(p => !Number.isFinite(p))) return 0;
-  if (parts.length === 3) return parts[0]*3600 + parts[1]*60 + parts[2];
-  if (parts.length === 2) return parts[0]*60 + parts[1];
-  return 0;
+  // Fonte única: src/core/tempoCore.js#duracaoParaSeg. Descarta quadros de
+  // timecode ("HH:MM:SS:FF" / "HH:MM:SS;FF") e devolve 0 para valor malformado,
+  // em vez de NaN, que envenenava totalDuration() e a barra de horários.
+  const T = (typeof globalThis !== 'undefined' && globalThis.TempoCore) || null;
+  if (T && typeof T.duracaoParaSeg === 'function') return T.duracaoParaSeg(t);
+  // Reserva idêntica a src/core/tempoCore.js#duracaoParaSeg (ver tempoCoreUnico.test.mjs).
+  if (t === null || t === undefined || t === '') return 0;
+  const parts = String(t).trim().split(/[:;]/).slice(0, 3).map(p => (String(p).trim() === '' ? NaN : Number(p)));
+  if (parts.length < 2 || parts.some(p => !Number.isFinite(p))) return 0;
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  return parts[0] * 60 + parts[1];
 }
 
 /** Converta segundos em string "HH:MM:SS" aplicando wrap de 24h (25:30 → 01:30). Usado na exibição dos horários IN/OUT no roteiro. */
@@ -2529,8 +2526,12 @@ function handleImport(e) {
       return;
     }
 
-    // Notion programs CSV — must start with CODE
-    if (!stripped.startsWith('CODE')) {
+    // Notion programs CSV — cabeçalho com uma coluna CODE (em qualquer posição:
+    // o Notion pode exportar uma coluna nova antes dela)
+    const temColunaCode = stripped.startsWith('CODE') ||
+      (typeof window !== 'undefined' && window.NotionCsvCore &&
+       [',', ';', '\t'].some(sp => window.NotionCsvCore.ehCabecalhoDeProgramas(headerLine, sp)));
+    if (!temColunaCode) {
       const preview = headerLine.substring(0, 100);
       toast('Formato não reconhecido. Primeira linha: ' + preview, 'error');
       return;
@@ -3076,37 +3077,54 @@ function buildRoteiroFromPrograms(programs, options = {}) {
 /** Parseia o CSV do Notion linha por linha, cria objetos de programa, chama buildRoteiroFromPrograms() e sincroniza a grade semanal com os horários calculados a partir da importação. */
 function importNotionCSV(text, sep) {
   sep = sep || ',';
-  const lines    = text.split(/\r?\n/);
-  const imported = [];
-  const tempoInvalido = []; // codes cuja duração veio malformada na origem
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    const cols  = parseCSVLine(line, sep);
-    // Strip surrounding quotes from each field (GSheets wraps everything in quotes)
-    const unquote = s => s ? s.trim().replace(/^"(.*)"$/, '$1').trim() : s;
-    const code  = unquote(cols[0]);
-    const desc  = sanitizeText(unquote(cols[1])?.replace(/\s+/g, ' '));
-    let tempo = unquote(cols[2]);
-    if (!code || !desc || !tempo) continue;
-    // Normaliza a duração: aceita "HH:MM:SS", "MM:SS" e descarta sufixos de
-    // timecode (":FF"/";FF"). Se não der pra interpretar como tempo válido,
-    // cai para 00:01:00 e avisa — em vez de deixar um valor tipo
-    // "45;12" (drop-frame) ou texto solto envenenar totalDuration() com NaN
-    // e derrubar o horário de fim do roteiro inteiro.
-    if (!/^\d{1,2}:\d{2}(:\d{2})?$/.test(tempo)) {
-      tempoInvalido.push(code);
-      tempo = '00:01:00';
-    }
-    const prog = { code, descricao: desc, tempo, midia: '0OMN', type: 'RPRO' };
-    imported.push(prog);
-    // Upsert into programas bank
-    const idx = state.programas.findIndex(p => p.code === code);
-    if (idx >= 0) state.programas[idx] = prog;
-    else state.programas.push(prog);
+  // A leitura fica no NotionCsvCore (src/core/notionCsvCore.js): colunas
+  // localizadas pelo NOME do cabeçalho (CODE, título/descrição, duração) em
+  // qualquer ordem, quebras de linha dentro de aspas respeitadas, e tempo ou
+  // descrição faltando completados pelo cadastro quando ele tem o dado.
+  const Core = (typeof window !== 'undefined' && window.NotionCsvCore) ||
+               (typeof globalThis !== 'undefined' && globalThis.NotionCsvCore);
+  if (!Core) {
+    toast('Importador do Notion não carregou (src/core/notionCsvCore.js). Recarregue a página.', 'error');
+    return;
   }
+  const lido = Core.lerCsvProgramas(text, sep, {
+    bancoProgramas: state.programas || [],
+    sanitizar: sanitizeText,
+  });
+  if (lido.erro) {
+    toast(`CSV do Notion: ${lido.erro}`, 'error');
+    return;
+  }
+  const imported = lido.programas;
+  // O banco de programas só é atualizado com linhas completas e válidas:
+  // uma exportação com coluna trocada não pode mais gravar "No" como
+  // descrição nem 00:01:00 por cima do tempo cadastrado.
+  lido.paraBanco.forEach(prog => {
+    const idx = state.programas.findIndex(p => p.code === prog.code);
+    if (idx >= 0) state.programas[idx] = Object.assign({}, state.programas[idx], prog);
+    else state.programas.push(prog);
+  });
+  const avisarLeitura = () => {
+    const lista = (arr, f) => arr.slice(0, 5).map(f).join(', ') + (arr.length > 5 ? '…' : '');
+    if (lido.semTempo.length) {
+      toast(`⚠ ${lido.semTempo.length} programa(s) sem duração no arquivo nem no cadastro — entraram com 00:01:00, ajuste no roteiro: ${lista(lido.semTempo, p => p.code + ' ' + p.descricao)}`, 'error', 12000);
+    }
+    if (lido.tempoDoBanco.length) {
+      toast(`${lido.tempoDoBanco.length} programa(s) sem duração válida no arquivo — usei o tempo do cadastro: ${lista(lido.tempoDoBanco, c => c)}`, 'warning', 8000);
+    }
+    if (lido.descricaoDoBanco.length) {
+      toast(`${lido.descricaoDoBanco.length} programa(s) com descrição inválida no arquivo (ex.: "Yes"/"No") — usei a do cadastro: ${lista(lido.descricaoDoBanco, c => c)}`, 'warning', 8000);
+    }
+    if (lido.semDescricao.length) {
+      toast(`⚠ ${lido.semDescricao.length} linha(s) ignorada(s) sem descrição no arquivo nem no cadastro: ${lista(lido.semDescricao, c => c)}`, 'error', 12000);
+    }
+    if (lido.mapa && (lido.mapa._descricaoPorPosicao || lido.mapa._tempoPorPosicao)) {
+      toast('Cabeçalho sem as colunas de título/duração pelo nome — li pela posição. Confira o roteiro.', 'warning', 8000);
+    }
+  };
   if (imported.length === 0) {
     toast('Nenhum programa encontrado no CSV', 'error');
+    avisarLeitura();
     return;
   }
 
@@ -3125,7 +3143,8 @@ function importNotionCSV(text, sep) {
       renderProgramas();
       renderPecasSidebar();
       document.getElementById('badge-prog').textContent = state.programas.length;
-      toast(`${imported.length} programas adicionados ao banco (roteiro mantido)`, 'success');
+      toast(`${lido.paraBanco.length} programa(s) atualizados no banco (roteiro mantido)`, 'success');
+      avisarLeitura();
       return;
     }
   }
@@ -3144,9 +3163,7 @@ function importNotionCSV(text, sep) {
   renderAll();
   renderWeekSelector();
   toast(`Roteiro gerado: ${imported.length} programas → ${state.roteiro.filter(i=>i.type!=='__SLOT__').length} itens | Sincronizado com a Grade Semanal XLSX`, 'success');
-  if (tempoInvalido.length) {
-    toast(`⚠ ${tempoInvalido.length} programa(s) com duração inválida na origem (usei 00:01:00): ${tempoInvalido.slice(0,5).join(', ')}${tempoInvalido.length>5?'…':''}`, 'error');
-  }
+  avisarLeitura();
   try { scheduleBlockAlerts(); } catch (_) {}
 }
 
@@ -4082,12 +4099,12 @@ function escAttr(s) {
 }
 
 /** Exibe uma notificação flutuante no canto inferior direito. type pode ser "success" (verde) ou "error" (vermelho). Remove automaticamente após 3 segundos. */
-function toast(msg, type='success') {
+function toast(msg, type='success', ms=3000) {
   const el       = document.createElement('div');
   el.className   = `toast ${type}`;
   el.textContent = msg;
   document.body.appendChild(el);
-  setTimeout(() => el.remove(), 3000);
+  setTimeout(() => el.remove(), ms);
 }
 
 // =====================================================

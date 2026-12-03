@@ -801,3 +801,80 @@ const depois026 = (await db.query(`select jsonb_array_length(pecas) as n from pu
 if (depois026 !== antes026 + 1) throw new Error(`026 falhou: espelho não atualizou sob RLS (${antes026} -> ${depois026}).`);
 console.log('026 espelho do cadastro continua atualizando sob RLS ✓');
 console.log('026 validado com sucesso ✓\n');
+
+// ─────────────────────────────────────────────────────────────────────
+// 027 — Grade Semanal única por emissora
+// ─────────────────────────────────────────────────────────────────────
+console.log('--- Testando migration 027_grade_compartilhada_por_emissora.sql ---');
+const sql027 = readFileSync(new URL('./027_grade_compartilhada_por_emissora.sql', import.meta.url), 'utf8');
+await db.exec(sql027);
+await db.exec(sql027); // idempotente
+console.log('027 aplicado (2x) ✓');
+
+// Segundo operador do Canal Educação, para simular dois operadores na mesma grade
+await q(`
+  insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000027', 'op2_ce@teste.com')
+    on conflict (id) do nothing;
+  insert into public.usuarios_emissoras (usuario_id, emissora_id, papel, ativo)
+    values ('00000000-0000-0000-0000-000000000027', '${CE_ID}', 'operador', true)
+    on conflict (usuario_id, emissora_id) do nothing;
+`);
+const OP1_CE = '00000000-0000-0000-0000-000000000001';
+const OP2_CE = '00000000-0000-0000-0000-000000000027';
+const BLOCOS027 = `'{"1":[{"time":"06:00:00","program":{"title":"PGM 027","code":"C027"}}]}'::jsonb`;
+
+// Operador 1 cria a semana; versão 1 e autoria vêm do servidor (mesmo se o cliente mentir)
+await comoUsuario026(OP1_CE, async () => {
+  await db.query(`insert into public.grade_semanal (emissora_id, semana_inicio, blocos, versao, atualizado_por)
+                  values ('${CE_ID}', '2026-12-07', ${BLOCOS027}, 0, '${OP2_CE}')`);
+});
+let linha027 = (await db.query(`select versao, atualizado_por::text as por from public.grade_semanal
+                                where emissora_id = '${CE_ID}' and semana_inicio = '2026-12-07'`)).rows[0];
+if (linha027.versao !== '1' && linha027.versao !== 1) throw new Error('027 falhou: versão inicial deveria ser 1: ' + linha027.versao);
+if (linha027.por !== OP1_CE) throw new Error('027 falhou: autoria não veio do servidor: ' + linha027.por);
+console.log('027 semana criada com versão 1 e autoria do servidor ✓');
+
+// Operador 2 vê a mesma grade e salva a partir da versão 1 -> versão 2
+await comoUsuario026(OP2_CE, async () => {
+  const n = (await db.query(`select count(*)::int as n from public.grade_semanal where emissora_id = '${CE_ID}'`)).rows[0].n;
+  if (n !== 1) throw new Error('027 falhou: operador 2 não vê a grade da emissora.');
+  await db.query(`insert into public.grade_semanal (emissora_id, semana_inicio, blocos, versao)
+                  values ('${CE_ID}', '2026-12-07', ${BLOCOS027}, 1)
+                  on conflict (emissora_id, semana_inicio) do update
+                  set blocos = excluded.blocos, versao = excluded.versao`);
+});
+linha027 = (await db.query(`select versao::int as v from public.grade_semanal where emissora_id = '${CE_ID}' and semana_inicio = '2026-12-07'`)).rows[0];
+if (linha027.v !== 2) throw new Error('027 falhou: versão deveria ir a 2, ficou ' + linha027.v);
+
+// Operador 1 tenta salvar com a versão antiga (1) -> conflito_versao
+await comoUsuario026(OP1_CE, async () => {
+  let conflito = false;
+  try {
+    await db.query(`insert into public.grade_semanal (emissora_id, semana_inicio, blocos, versao)
+                    values ('${CE_ID}', '2026-12-07', '{}'::jsonb, 1)
+                    on conflict (emissora_id, semana_inicio) do update
+                    set blocos = excluded.blocos, versao = excluded.versao`);
+  } catch (e) { conflito = /conflito_versao/.test(e.message); }
+  if (!conflito) throw new Error('027 falhou: gravação com versão antiga não foi recusada.');
+});
+console.log('027 dois operadores na mesma semana, com conflito de versão detectado ✓');
+
+// Isolamento: usuário só da TV Gov não vê nem grava a grade do Canal Educação
+await comoUsuario026(SO_GOV, async () => {
+  const n = (await db.query(`select count(*)::int as n from public.grade_semanal where emissora_id = '${CE_ID}'`)).rows[0].n;
+  if (n !== 0) throw new Error('027 falhou: TV Gov leu a grade do Canal Educação.');
+  let barrou = false;
+  try {
+    await db.query(`insert into public.grade_semanal (emissora_id, semana_inicio, blocos) values ('${CE_ID}', '2026-12-14', '{}'::jsonb)`);
+  } catch (e) { barrou = /row-level security|violates/i.test(e.message); }
+  if (!barrou) throw new Error('027 falhou: TV Gov gravou grade no Canal Educação.');
+  await db.query(`insert into public.grade_estado_emissora (emissora_id, recorrencia) values ('${govId}', '{"episodeQueues":{}}')`);
+  const vis = (await db.query(`select emissora_id::text as id from public.grade_estado_emissora`)).rows.map(r => r.id);
+  if (vis.length !== 1 || vis[0] !== govId) throw new Error('027 falhou: estado de grade visível fora da emissora.');
+  // operador não exclui semana
+  await db.query(`delete from public.grade_semanal`);
+});
+const restante027 = (await db.query(`select count(*)::int as n from public.grade_semanal`)).rows[0].n;
+if (restante027 !== 1) throw new Error('027 falhou: semana foi excluída por quem não é admin.');
+console.log('027 grade e filas isoladas por emissora ✓');
+console.log('027 validado com sucesso ✓\n');

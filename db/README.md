@@ -77,6 +77,13 @@ antigo que lia `shared_data` continua funcionando.
    `shared_data.regras`; (c) `shared_data` passa a exigir vínculo com o Canal
    Educação (ou superadmin) para ler/gravar. Aditivo e idempotente.
    Aplique depois de `025`.
+13. `027_grade_compartilhada_por_emissora.sql` — Grade Semanal única por
+   emissora: `grade_semanal` (uma linha por emissora + semana, com blocos e
+   publicação) e `grade_estado_emissora` (filas e cursores). `versao` com
+   controle otimista: salvar a partir de uma versão antiga é recusado com
+   `conflito_versao` e a tela pergunta se deve sobrescrever. RLS por vínculo;
+   excluir semana só admin da emissora. `user_data` continua sendo gravado.
+   Aditivo e idempotente. Aplique depois de `026`.
 
 Nada precisa ser apagado: `shared_data` continua existindo como espelho.
 

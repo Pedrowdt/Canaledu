@@ -8046,11 +8046,14 @@
   }
 
   function timeToSec(t) {
-    if (!t) return 0;
-    const parts = String(t).trim().split(':').map(Number);
-    if (parts.length >= 3) return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
-    if (parts.length === 2) return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60;
-    return 0;
+    const T = (typeof globalThis !== 'undefined' && globalThis.TempoCore) || null;
+    if (T && typeof T.horarioParaSeg === 'function') return T.horarioParaSeg(t);
+    // Reserva idêntica a src/core/tempoCore.js#horarioParaSeg (ver tempoCoreUnico.test.mjs).
+    if (t === null || t === undefined || t === '') return 0;
+    const parts = String(t).trim().split(/[:;]/).slice(0, 3).map(p => Number(p) || 0);
+    if (parts.length < 2) return 0;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return parts[0] * 3600 + parts[1] * 60;
   }
 
   function secToTime(s) {

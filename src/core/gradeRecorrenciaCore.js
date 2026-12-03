@@ -608,11 +608,14 @@
   // =========================================================================
 
   function timeToSec(t) {
-    if (!t) return 0;
-    const parts = String(t).split(":").map(Number);
-    if (parts.length === 3) return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
-    if (parts.length === 2) return (parts[0] || 0) * 60 + (parts[1] || 0);
-    return 0;
+    const T = (typeof globalThis !== 'undefined' && globalThis.TempoCore) || null;
+    if (T && typeof T.duracaoParaSeg === 'function') return T.duracaoParaSeg(t);
+    // Reserva idêntica a src/core/tempoCore.js#duracaoParaSeg (ver tempoCoreUnico.test.mjs).
+    if (t === null || t === undefined || t === '') return 0;
+    const parts = String(t).trim().split(/[:;]/).slice(0, 3).map(p => (String(p).trim() === '' ? NaN : Number(p)));
+    if (parts.length < 2 || parts.some(p => !Number.isFinite(p))) return 0;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return parts[0] * 60 + parts[1];
   }
 
   function secToTime(segundos = 0) {

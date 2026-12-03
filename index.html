@@ -14,7 +14,7 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.8.2/jspdf.plugin.autotable.min.js"></script>
 <!-- Supabase JS client — usado para login e sincronização em nuvem -->
-<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.min.js"></script>
 <script src="version.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
@@ -1691,11 +1691,13 @@
 <!-- auth.js e a ponte cadastro->roteiro precisam existir antes do cloud-sync -->
 <script src="auth.js"></script>
 <script src="canal-log.js"></script>
+<script src="src/core/tempoCore.js"></script>
 <script src="src/core/emissoraContext.js"></script>
 <script src="src/core/semanaUtils.js"></script>
 <script src="src/core/gradeRecorrenciaCore.js"></script>
 <script src="src/core/gradeEditorCore.js"></script>
 <script src="src/core/gradeRoteiroSyncCore.js"></script>
+<script src="src/core/gradeCompartilhadaCore.js"></script>
 <script src="pecas-repo.js"></script>
 <!-- cadastro-sync.js NÃO é carregado no Roteiro: fluxo de mão única (só leitura do cadastro). -->
 <script src="assinatura-programa.js"></script>
@@ -1703,5 +1705,6 @@
 <script src="storage-guard.js"></script>
 <script src="cloud-sync.js"></script>
   <script src="src/core/breakDistributor.js"></script>
+  <script src="src/core/notionCsvCore.js"></script>
 </body>
 </html>

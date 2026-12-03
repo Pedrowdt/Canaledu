@@ -10,11 +10,14 @@
   const START_SECONDS_DEFAULT = 6 * 3600; // 06:00:00
 
   function timeToSec(t) {
-    if (!t) return 0;
-    const parts = String(t).trim().split(/[:;]/).map(Number);
-    if (parts.length >= 3) return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
-    if (parts.length === 2) return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60;
-    return 0;
+    const T = (typeof globalThis !== 'undefined' && globalThis.TempoCore) || null;
+    if (T && typeof T.horarioParaSeg === 'function') return T.horarioParaSeg(t);
+    // Reserva idêntica a src/core/tempoCore.js#horarioParaSeg (ver tempoCoreUnico.test.mjs).
+    if (t === null || t === undefined || t === '') return 0;
+    const parts = String(t).trim().split(/[:;]/).slice(0, 3).map(p => Number(p) || 0);
+    if (parts.length < 2) return 0;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return parts[0] * 3600 + parts[1] * 60;
   }
 
   function secToTime(s) {
@@ -997,6 +1000,19 @@
    * Empacota a publicação da Grade Semanal gerando metadados auditáveis e snapshots.
    */
   function selecionarGradeParaData(dataKey, diaSemana, saved = {}) {
+    // 1º: grade publicada da emissora (migration 027) cuja vigência contém a
+    // data, qualquer que tenha sido o operador que publicou.
+    const publicadasEmissora = (saved && saved.gradesPublicadasPorSemana) || {};
+    const chavesPublicadas = Object.keys(publicadasEmissora).sort().reverse();
+    for (const chave of chavesPublicadas) {
+      const item = publicadasEmissora[chave];
+      const infoSemana = item && item.info;
+      if (!infoSemana || !infoSemana.dataInicio || !infoSemana.dataFim) continue;
+      if (dataKey < infoSemana.dataInicio || dataKey > infoSemana.dataFim) continue;
+      const blocosDia = (item.blocks || {})[diaSemana] || [];
+      if (blocosDia.length) return { blocks: blocosDia, info: infoSemana, dentroDaSemana: true, fonte: 'publicada_emissora' };
+    }
+
     const info = saved.gradePublicadaInfo || saved.gradeSemanalInfo || null;
     const temPeriodo = !!(info && info.dataInicio && info.dataFim);
     const dentroDaSemana = temPeriodo ? (dataKey >= info.dataInicio && dataKey <= info.dataFim) : null;

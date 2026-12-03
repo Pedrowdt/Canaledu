@@ -444,6 +444,19 @@ async function fetchAndMergeCloudData(user) {
   merged.gradeBlocksByDay          = localRaw.gradeBlocksByDay || null;
   merged.gradePublicadaBlocksByDay = localRaw.gradePublicadaBlocksByDay || null;
   merged.gradesPorSemana           = localRaw.gradesPorSemana || {};
+  merged.gradesPorSemanaMeta       = localRaw.gradesPorSemanaMeta || {};
+  merged.gradesPublicadasPorSemana = localRaw.gradesPublicadasPorSemana || {};
+  // Grade única da emissora (migration 027): o Roteiro enxerga a grade
+  // publicada por qualquer operador da emissora, não só a deste navegador.
+  if (typeof GradeCompartilhadaCore !== 'undefined' && emissoraAtivaId) {
+    try {
+      const semanas = await GradeCompartilhadaCore.carregarSemanas(supabaseClient, emissoraAtivaId);
+      if (semanas.ok) GradeCompartilhadaCore.mesclarSemanasNoSaved(merged, semanas.linhas);
+      else if (semanas.erro) console.warn('cloud-sync: falha ao carregar a grade da emissora', semanas.erro);
+    } catch (err) {
+      console.warn('cloud-sync: falha ao carregar a grade da emissora', err);
+    }
+  }
   merged.semanasCustom             = localRaw.semanasCustom || {};
   if (localRaw.semanaDataBase !== undefined)     merged.semanaDataBase     = localRaw.semanaDataBase;
   if (localRaw.semanaCustomNumero !== undefined) merged.semanaCustomNumero = localRaw.semanaCustomNumero;

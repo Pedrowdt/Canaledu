@@ -19,11 +19,14 @@
   const TOTAL_DAY_SEC = 24 * 3600; // 86400s
 
   function timeToSec(t) {
-    if (!t) return 0;
-    const parts = String(t).trim().split(/[:;]/).map(Number);
-    if (parts.length >= 3) return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60 + (parts[2] || 0);
-    if (parts.length === 2) return (parts[0] || 0) * 3600 + (parts[1] || 0) * 60;
-    return 0;
+    const T = (typeof globalThis !== 'undefined' && globalThis.TempoCore) || null;
+    if (T && typeof T.horarioParaSeg === 'function') return T.horarioParaSeg(t);
+    // Reserva idêntica a src/core/tempoCore.js#horarioParaSeg (ver tempoCoreUnico.test.mjs).
+    if (t === null || t === undefined || t === '') return 0;
+    const parts = String(t).trim().split(/[:;]/).slice(0, 3).map(p => Number(p) || 0);
+    if (parts.length < 2) return 0;
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+    return parts[0] * 3600 + parts[1] * 60;
   }
 
   function secToTime(s) {
@@ -34,6 +37,20 @@
     const m = Math.floor((total % 3600) / 60);
     const sec = total % 60;
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
+  }
+
+  /**
+   * Indica se uma semana guardada (objeto { 0..6: slots[] }) existe de fato.
+   * Antes só a segunda-feira (índice 1) era checada: uma semana montada só
+   * no fim de semana, ou com a segunda limpa, era tratada como inexistente
+   * e a tela abria em branco por cima dela.
+   */
+  function semanaTemGradeSalva(semana) {
+    if (!semana || typeof semana !== 'object') return false;
+    for (let dow = 0; dow <= 6; dow++) {
+      if (Array.isArray(semana[dow]) && semana[dow].length > 0) return true;
+    }
+    return false;
   }
 
   function addSeconds(timeStr, seconds) {
@@ -726,5 +743,6 @@
     limparDia,
     limparSemana,
     normalizarTituloGrade,
+    semanaTemGradeSalva,
   };
 });
