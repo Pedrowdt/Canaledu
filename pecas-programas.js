@@ -168,6 +168,33 @@ function preencherSelectTiposLote(selectEl, isPecas) {
   selectEl.value = '';
 }
 
+/** Opções do campo "Alterar Categoria" da edição em lote, conforme a emissora
+ *  ativa. Canal Educação: categorias fixas (CATS) + as criadas no painel
+ *  "Types e Categorias". Outras emissoras: só as categorias criadas para
+ *  ela — as fixas do Canal Educação não fazem sentido lá. */
+function opcoesCategoriaLote(isEducacao, categoriasExtras) {
+  const base = isEducacao
+    ? Object.keys(CATS).map(codigo => ({ codigo, nome: CATS[codigo].label }))
+    : [];
+  const vistos = new Set(base.map(c => c.codigo));
+  const extras = (categoriasExtras || [])
+    .filter(c => c && c.codigo && c.ativo !== false && !vistos.has(c.codigo))
+    .map(c => ({ codigo: c.codigo, nome: c.nome || c.codigo }));
+  return [...base, ...extras];
+}
+
+function preencherSelectCategoriasLote(selectEl) {
+  if (!selectEl) return;
+  const ativa = typeof EmissoraContext !== 'undefined' ? EmissoraContext.getEmissoraAtiva() : null;
+  const slug = (ativa ? (ativa.slug || ativa.nome) : '').toLowerCase();
+  const isEducacao = !slug || slug.includes('educa');
+  const opcoes = opcoesCategoriaLote(isEducacao, categoriasAtivasEmissora());
+  selectEl.innerHTML = `<option value="">— Não alterar —</option>` + (opcoes.length
+    ? opcoes.map(c => `<option value="${escapeHtml(c.codigo)}">${escapeHtml(c.nome)}</option>`).join('')
+    : `<option value="" disabled>Nenhuma categoria cadastrada para esta emissora (use "Types e Categorias")</option>`);
+  selectEl.value = '';
+}
+
 /** Mostra/esconde os campos de função da vinheta — só fazem sentido para type=EVNH. */
 function toggleFuncaoFields() {
   const isVh = isVinhetaType(document.getElementById('f-type')?.value);
@@ -965,7 +992,7 @@ function openBatchModal() {
   }
 
   const fCat = document.getElementById('batch-f-cat');
-  if (fCat) fCat.value = '';
+  preencherSelectCategoriasLote(fCat);
 
   const fPesoAcao = document.getElementById('batch-f-peso-acao');
   if (fPesoAcao) fPesoAcao.value = '';
