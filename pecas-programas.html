@@ -23,6 +23,8 @@
 <script src="src/core/pecasDeduplicador.js"></script>
 <script src="src/core/emissoraContext.js"></script>
 <script src="src/core/csvImportador.js"></script>
+<!-- Tema visual compartilhado com Roteiro e Grade (mesma chave roteiroTheme) -->
+<script src="src/ui/temaVisual.js"></script>
 <style>
 @keyframes sync-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
 .sync-spinning{display:inline-block;animation:sync-spin .8s linear infinite}
@@ -175,6 +177,92 @@ tbody tr:hover{background:#f5f5f3}
 /* Toast de feedback (importação, etc.) */
 #toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#1a1a18;color:#fff;padding:10px 18px;border-radius:8px;font-size:12.5px;box-shadow:0 6px 20px rgba(0,0,0,.25);z-index:9999;display:none}
 #toast.error{background:#A32D2D}
+
+/* ── Temas Visuais (sincronizados com Roteiro e Grade) ──────────────────
+   Mesmas classes do Roteiro no <body>. Sem classe = tema Dia (o visual
+   original desta tela, intocado). Cada tema só define as variáveis; as
+   regras abaixo aplicam essas variáveis às superfícies da tela. */
+body.theme-night      {--t-bg:#0f1117;--t-card:#171923;--t-alt:#1c2030;--t-hover:#232840;--t-border:#2a2f45;--t-text:#e2e8f0;--t-muted:#8891b0;--t-primary:#4f8ef7;--t-primary-txt:#fff;--t-primary-soft:#1e2640}
+body.theme-sunset     {--t-bg:#1a1423;--t-card:#241a30;--t-alt:#2b2039;--t-hover:#35283f;--t-border:#4a3560;--t-text:#fde68a;--t-muted:#d4a373;--t-primary:#ff8b3d;--t-primary-txt:#1a1423;--t-primary-soft:#35203b}
+body.theme-cozy       {--t-bg:#faf6f1;--t-card:#f2ebe0;--t-alt:#ede3d4;--t-hover:#e6d9c5;--t-border:#d9c9b0;--t-text:#3d2c1e;--t-muted:#7a5f45;--t-primary:#c07a1a;--t-primary-txt:#fff;--t-primary-soft:#ebe0cf}
+body.theme-hicontrast {--t-bg:#000;--t-card:#0a0a0a;--t-alt:#111;--t-hover:#222200;--t-border:#fff;--t-text:#fff;--t-muted:#ccc;--t-primary:#ffff00;--t-primary-txt:#000;--t-primary-soft:#222200}
+body.theme-destaque   {--t-bg:#12141c;--t-card:#1a1d29;--t-alt:#1f2333;--t-hover:#262b3f;--t-border:#333a52;--t-text:#eef1f8;--t-muted:#9aa3c2;--t-primary:#5aa9ff;--t-primary-txt:#0b1220;--t-primary-soft:#1d2538}
+
+body[class*="theme-"], body[class*="theme-"] #gate{background:var(--t-bg);color:var(--t-text)}
+body[class*="theme-"] .tabs,
+body[class*="theme-"] .sidebar,
+body[class*="theme-"] .header,
+body[class*="theme-"] .search-bar,
+body[class*="theme-"] .modal,
+body[class*="theme-"] .del-modal,
+body[class*="theme-"] .log-modal,
+body[class*="theme-"] .log-table th,
+body[class*="theme-"] #gate-login,
+body[class*="theme-"] .horario-box{background:var(--t-card);color:var(--t-text);border-color:var(--t-border)}
+body[class*="theme-"] .sidebar-title,
+body[class*="theme-"] .sidebar-footer,
+body[class*="theme-"] .modal-header,
+body[class*="theme-"] .modal-footer,
+body[class*="theme-"] thead th,
+body[class*="theme-"] tbody td,
+body[class*="theme-"] .log-table td{border-color:var(--t-border)}
+body[class*="theme-"] thead th{background:var(--t-alt);color:var(--t-muted)}
+body[class*="theme-"] tbody tr:nth-child(even){background:var(--t-alt)}
+body[class*="theme-"] tbody tr:hover,
+body[class*="theme-"] .cat-btn:hover,
+body[class*="theme-"] .icon-btn:hover,
+body[class*="theme-"] .btn-outline:hover,
+body[class*="theme-"] .dia-btn:hover:not(.active){background:var(--t-hover)}
+body[class*="theme-"] .cat-btn{color:var(--t-muted)}
+body[class*="theme-"] .cat-btn.active{background:var(--t-hover);color:var(--t-text)}
+body[class*="theme-"] .tab-btn{color:var(--t-muted)}
+body[class*="theme-"] .tab-btn.active{color:var(--t-primary);border-color:var(--t-primary)}
+body[class*="theme-"] .header-sub,
+body[class*="theme-"] .code-cell,
+body[class*="theme-"] .type-cell,
+body[class*="theme-"] .desc-obs,
+body[class*="theme-"] .hor-cell,
+body[class*="theme-"] .cat-count,
+body[class*="theme-"] .field label,
+body[class*="theme-"] .modal-close,
+body[class*="theme-"] .del-body,
+body[class*="theme-"] .del-desc,
+body[class*="theme-"] .log-detalhes,
+body[class*="theme-"] .log-empty,
+body[class*="theme-"] .empty-row td,
+body[class*="theme-"] #gate-msg,
+body[class*="theme-"] #gate-login p,
+body[class*="theme-"] .horario-toggle span{color:var(--t-muted)}
+body[class*="theme-"] .del-code,
+body[class*="theme-"] #gate-login h3{color:var(--t-text)}
+body[class*="theme-"] .btn-primary{background:var(--t-primary);color:var(--t-primary-txt)}
+body[class*="theme-"] .btn-primary:hover{filter:brightness(1.1)}
+body[class*="theme-"] .btn-outline,
+body[class*="theme-"] .btn-cancel,
+body[class*="theme-"] .icon-btn,
+body[class*="theme-"] .dia-btn{color:var(--t-text);border-color:var(--t-border);background:transparent}
+body[class*="theme-"] .dia-btn.active{background:var(--t-primary-soft);border-color:var(--t-primary);color:var(--t-primary)}
+body[class*="theme-"] input,
+body[class*="theme-"] select,
+body[class*="theme-"] textarea,
+body[class*="theme-"] .field input,
+body[class*="theme-"] .field select,
+body[class*="theme-"] .search-wrap input,
+body[class*="theme-"] .log-filters select,
+body[class*="theme-"] #gate-login input{background:var(--t-card) !important;color:var(--t-text) !important;border-color:var(--t-border) !important}
+body[class*="theme-"] input:focus,
+body[class*="theme-"] select:focus{border-color:var(--t-primary) !important}
+body[class*="theme-"] #btn-sync-pecas{background:var(--t-primary-soft) !important;color:var(--t-primary) !important;border-color:var(--t-primary) !important}
+body[class*="theme-"] ::-webkit-scrollbar-thumb{background:var(--t-border)}
+body[class*="theme-"] #batch-bar{background:var(--t-primary-soft) !important;border-color:var(--t-primary) !important;color:var(--t-text)}
+body[class*="theme-"] .modal [style*="background:#f8f9fa"],
+body[class*="theme-"] .modal [style*="background:#fcfcfc"],
+body[class*="theme-"] #import-preview-thead{background:var(--t-alt) !important;color:var(--t-text) !important;border-color:var(--t-border) !important}
+body[class*="theme-"] .modal [style*="background:#FFF5F5"]{background:rgba(211,47,47,.15) !important;border-color:rgba(211,47,47,.45) !important;color:var(--t-text) !important}
+body[class*="theme-"] .modal [style*="color:#555"],
+body[class*="theme-"] .modal [style*="color:#666"]{color:var(--t-muted) !important}
+body.theme-hicontrast .topnav{border-bottom:1px solid #fff}
+#theme-selector{padding:3px 8px;font-size:11px;background:#242838;color:#fff;border:1px solid #3e445b;border-radius:4px;cursor:pointer}
 </style>
 </head>
 <body>
@@ -225,6 +313,14 @@ tbody tr:hover{background:#f5f5f3}
     </div>
 
     <span id="user-email"></span>
+    <select id="theme-selector" onchange="setTheme(this.value)" title="Tema visual (sincronizado com o Roteiro e a Grade)">
+      <option value="day">☀ Dia</option>
+      <option value="night">🌙 Noite</option>
+      <option value="sunset">🌅 Pôr-do-Sol</option>
+      <option value="cozy">☕ Cozy</option>
+      <option value="hicontrast">◐ Alto Contraste</option>
+      <option value="destaque">★ Destaque</option>
+    </select>
     <a href="#" id="logout-link">Sair</a>
   </div>
 
