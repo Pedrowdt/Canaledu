@@ -147,7 +147,8 @@ describe('cloud-sync: falhas de gravação não passam como sucesso', () => {
   });
 
   it('erro do Supabase nas regras (shared_data) também mantém a pendência', async () => {
-    const { cs } = carregarCloudSync({ erroShared: { message: 'JWT expired' } });
+    // shared_data.regras é só do Canal Educação (migration 026).
+    const { cs } = carregarCloudSync({ erroShared: { message: 'JWT expired' }, emissoraId: '00000000-0000-0000-0000-000000000001' });
     cs.marcarSyncPendente();
     await cs.pushToCloud();
     expect(cs.haSyncPendente()).toBe(true);

@@ -70,6 +70,13 @@ antigo que lia `shared_data` continua funcionando.
    que ninguém editou não mudam). (b) cria `user_data.grade_publicada`, usada
    pelo "Salvar e Publicar" do Editor de Grade. Aditivo e idempotente.
    Aplique depois de `023`/`024`.
+12. `026_seguranca_isolamento_emissoras.sql` — (a) `fn_admin_atualizar_emissora`
+   recusa cor fora do formato hexadecimal e logo que não comece com `http(s)://`,
+   e devolve o que ficou gravado; (b) cria `emissora_regras` (regras do Roteiro
+   por emissora, com RLS por vínculo); o Canal Educação continua em
+   `shared_data.regras`; (c) `shared_data` passa a exigir vínculo com o Canal
+   Educação (ou superadmin) para ler/gravar. Aditivo e idempotente.
+   Aplique depois de `025`.
 
 Nada precisa ser apagado: `shared_data` continua existindo como espelho.
 

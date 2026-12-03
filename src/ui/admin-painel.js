@@ -612,6 +612,16 @@
     alternarAba('emissoras');
   }
 
+  function validarCorELogoEmissora(cor, logoUrl) {
+    if (cor && !/^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(cor)) {
+      return `Cor inválida: "${cor}". Use o formato hexadecimal, por exemplo #0066cc.`;
+    }
+    if (logoUrl && !/^https?:\/\//i.test(logoUrl)) {
+      return 'O endereço do logo precisa começar com https://.';
+    }
+    return null;
+  }
+
   async function salvarEdicaoEmissora() {
     const id = document.getElementById('admin-editar-id')?.value;
     const nome = document.getElementById('admin-editar-nome')?.value.trim();
@@ -624,6 +634,16 @@
       if (msg) {
         msg.style.color = '#ef4444';
         msg.textContent = 'O nome da emissora é obrigatório.';
+      }
+      return;
+    }
+
+    // Mesmas regras da migration 026: avisa antes de ir ao banco.
+    const erroCampos = validarCorELogoEmissora(cor, logoUrl);
+    if (erroCampos) {
+      if (msg) {
+        msg.style.color = '#ef4444';
+        msg.textContent = erroCampos;
       }
       return;
     }
@@ -1221,13 +1241,16 @@
 
         // Se logo_url foi informado, atualiza em seguida via fn_admin_atualizar_emissora
         if (logoUrl && emissoraCriadaId) {
-          await _supabase.rpc('fn_admin_atualizar_emissora', {
+          const { error: errLogo } = await _supabase.rpc('fn_admin_atualizar_emissora', {
             p_emissora_id: emissoraCriadaId,
             p_nome: nome,
             p_slug: slug || null,
             p_cor: cor,
             p_logo_url: logoUrl
           });
+          // A emissora já foi criada; só o logo falhou. Não aborta a criação,
+          // mas não esconde o problema (antes o erro era descartado).
+          if (errLogo) console.warn('[admin] emissora criada, mas o logo não foi salvo:', errLogo.message || errLogo);
         }
       }
 
@@ -1244,7 +1267,7 @@
   }
 
   function escapeHtml(str) {
-    return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
   async function carregarSuperadmins() {

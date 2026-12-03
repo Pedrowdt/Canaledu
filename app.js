@@ -237,9 +237,14 @@ function getRegrasStorageKey() {
 }
 function loadRegras() {
   const key = getRegrasStorageKey();
-  // Se for chave com emissora específica e ainda não existir gravação própria,
-  // faz fallback gracioso para o 'roteiroRegras' global existente ou default
-  const savedRaw = localStorage.getItem(key) || (key !== 'roteiroRegras' ? localStorage.getItem('roteiroRegras') : null);
+  // Sem gravação própria, só o Canal Educação herda a chave global legada
+  // 'roteiroRegras'. As demais emissoras começam dos defaults: herdar a
+  // global aplicava as regras do Canal Educação na TVBI/TV Gov.
+  const emissoraId = (typeof EmissoraContext !== 'undefined' && EmissoraContext.getEmissoraAtivaId)
+    ? EmissoraContext.getEmissoraAtivaId() : null;
+  const herdaGlobal = key !== 'roteiroRegras'
+    && (!emissoraId || emissoraId === '00000000-0000-0000-0000-000000000001');
+  const savedRaw = localStorage.getItem(key) || (herdaGlobal ? localStorage.getItem('roteiroRegras') : null);
   const saved = JSON.parse(savedRaw || '{}');
   return { ...REGRAS_DEFAULT, ...saved };
 }
@@ -1001,7 +1006,7 @@ function renderRoteiro() {
       <td class="col-seq"><span class="drag-handle">⠿</span>${i+1}</td>
       <td class="col-code">${escHtml(item.code)}</td>
       <td class="col-desc">${escHtml(item.descricao)}${isLive && !/\bAO\s*VIVO\b/i.test(item.descricao || "") ? ' <span class="badge-live-tag">🔴 AO VIVO</span>' : ""}${gradeInfo ? ' ' + gradeInfo : ''}</td>
-      <td class="col-dur">${item.tempo}</td>
+      <td class="col-dur">${escHtml(item.tempo)}</td>
       <td class="col-in" style="${rowExtra ? 'color:var(--amber);font-weight:500' : ''}">${
         item.horarioFixo ? `<span class="live-time-fixed" title="Horário fixo da grade">${item.IN}</span>` : (item.IN || "—")
       }${
@@ -1009,7 +1014,7 @@ function renderRoteiro() {
       }${
         item.gapBeforeSec > 0 ? `<span class="live-info-gap" title="Lacuna livre de ${secToTime(item.gapBeforeSec)} antes do programa">⏱️ Vago ${secToTime(item.gapBeforeSec)}</span>` : ""
       }</td>
-      <td class="col-type"><span class="type-badge badge-${item.type}">${item.type}</span></td>
+      <td class="col-type"><span class="type-badge badge-${classeTipo(item.type)}">${escHtml(item.type)}</span></td>
       <td class="col-act"><div class="row-actions">
         <button class="act-btn" onclick="editItemModal(${i})" title="Editar">✎</button>
         <button class="act-btn" onclick="removeItem(${i})" title="Remover">✕</button>
@@ -1187,8 +1192,8 @@ function renderPecasSidebar() {
       <div class="peca-code">${escHtml(item.code)}</div>
       <div class="peca-name">${escHtml(item.descricao)}</div>
       <div class="peca-meta">
-        <span class="peca-dur">${item.tempo}</span>
-        <span class="type-badge badge-${item.type}">${item.type}</span>
+        <span class="peca-dur">${escHtml(item.tempo)}</span>
+        <span class="type-badge badge-${classeTipo(item.type)}">${escHtml(item.type)}</span>
         ${expired ? '<span style="font-size:9px;color:var(--red)">VENCIDA</span>' : ''}
         ${foraDoDia ? '<span style="font-size:9px;color:var(--amber);margin-left:4px;font-weight:600" title="Não permitida para o dia de hoje">FORA DO DIA</span>' : ''}
       </div>
@@ -1292,11 +1297,11 @@ function renderPecasPanel() {
     return `<div class="peca-card ${expired ? 'peca-expired':''}">
       <div class="peca-card-head">
         <div class="peca-card-name">${escHtml(item.descricao)}</div>
-        <span class="type-badge badge-${item.type}" style="margin-left:8px;flex-shrink:0">${item.type}</span>
+        <span class="type-badge badge-${classeTipo(item.type)}" style="margin-left:8px;flex-shrink:0">${escHtml(item.type)}</span>
       </div>
       <div class="peca-card-meta">
         <span class="peca-card-code">${escHtml(item.code)}</span>
-        <span class="peca-card-dur">${item.tempo}</span>
+        <span class="peca-card-dur">${escHtml(item.tempo)}</span>
       </div>
       ${item.obs ? `<div class="peca-card-obs">${escHtml(item.obs)}</div>` : ''}
       ${item.validade && item.validade !== 'None'
@@ -1332,7 +1337,7 @@ function renderProgramas() {
     <div class="prog-item">
       <span class="prog-item-code">${escHtml(p.code)}</span>
       <span class="prog-item-name">${escHtml(p.descricao)}</span>
-      <span class="prog-item-dur">${p.tempo}</span>
+      <span class="prog-item-dur">${escHtml(p.tempo)}</span>
       <span class="type-badge badge-RPRO" style="margin-left:8px">RPRO</span>
       <button class="act-btn act-btn-danger" style="margin-left:auto"
         onclick="deletePrograma('${escHtml(p.code)}')" title="Excluir programa">🗑</button>
@@ -2047,9 +2052,9 @@ function filterModalList() {
       style="padding:7px 12px;cursor:pointer;border-bottom:1px solid var(--border);display:flex;gap:10px;align-items:center;transition:background .1s"
       onmouseover="this.style.background='var(--bg3)'"
       onmouseout="this.style.background=''">
-      <span class="type-badge badge-${item.type}" style="flex-shrink:0">${item.type}</span>
+      <span class="type-badge badge-${classeTipo(item.type)}" style="flex-shrink:0">${escHtml(item.type)}</span>
       <span style="flex:1;font-size:12px">${escHtml(item.descricao)}</span>
-      <span style="font-family:var(--mono);font-size:10px;color:var(--muted);flex-shrink:0">${item.tempo}</span>
+      <span style="font-family:var(--mono);font-size:10px;color:var(--muted);flex-shrink:0">${escHtml(item.tempo)}</span>
     </div>`).join('');
 }
 
@@ -3685,9 +3690,9 @@ function renderPecasFixasList() {
         <div class="peca-fixa-name">${escHtml(f.descricao)}</div>
         <div class="peca-fixa-meta">
           <span style="font-family:var(--mono);font-size:10px;color:var(--muted)">${escHtml(f.code)}</span>
-          <span style="font-family:var(--mono);font-size:10px;color:var(--muted)">${f.tempo}</span>
-          <span class="type-badge badge-${f.type}">${f.type}</span>
-          <span style="font-size:10px;color:var(--accent)">${posLabels[f.posicao] || f.posicao}</span>
+          <span style="font-family:var(--mono);font-size:10px;color:var(--muted)">${escHtml(f.tempo)}</span>
+          <span class="type-badge badge-${classeTipo(f.type)}">${escHtml(f.type)}</span>
+          <span style="font-size:10px;color:var(--accent)">${escHtml(posLabels[f.posicao] || f.posicao)}</span>
         </div>
       </div>
       <div style="display:flex;gap:4px;flex-shrink:0">
@@ -4063,9 +4068,13 @@ function debounce(fn, wait) {
 
 /** Escapa caracteres especiais HTML (&, <, >, ", ') para uso seguro em innerHTML. Essencial para prevenir XSS com dados vindos do usuário. */
 function escHtml(s) {
-  return String(s)
+  return String(s ?? '')
     .replace(/&/g,'&amp;').replace(/</g,'&lt;')
-    .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+/** Token seguro para compor nomes de classe CSS (ex.: badge-${type}). O TYPE vem de CSV importado. */
+function classeTipo(s) {
+  return String(s ?? '').replace(/[^A-Za-z0-9_-]/g, '');
 }
 /** Escapa aspas duplas em uma string para uso seguro em atributos HTML. */
 function escAttr(s) {
@@ -4826,10 +4835,10 @@ function renderRegrasTiposUI(regras) {
         <input type="checkbox" value="${t}" ${checked} style="width:11px;height:11px;margin:0;accent-color:var(--red)">${t}
       </label>`;
     }).join('');
-    return `<div class="adm-tipo-row" data-tipo="${tipo}"
+    return `<div class="adm-tipo-row" data-tipo="${escHtml(tipo)}"
       style="display:grid;grid-template-columns:18px 56px 78px 78px 70px 1fr;gap:6px;align-items:center;padding:6px 8px;background:var(--bg3);border:1px solid var(--border);border-radius:6px">
       <input type="checkbox" data-f="ativo" ${r.ativo !== false ? 'checked' : ''} title="Ativar regras para este tipo" style="accent-color:var(--accent)">
-      <span class="type-badge badge-${tipo}" style="text-align:center">${tipo}</span>
+      <span class="type-badge badge-${classeTipo(tipo)}" style="text-align:center">${escHtml(tipo)}</span>
       <input type="time" data-f="inicio" value="${r.inicio || '06:00'}" title="Janela permitida — início" style="font-family:var(--mono);font-size:11px;padding:3px 4px;background:var(--bg2);border:1px solid var(--border2);color:var(--text);border-radius:4px">
       <input type="time" data-f="fim"    value="${r.fim    || '23:59'}" title="Janela permitida — fim"    style="font-family:var(--mono);font-size:11px;padding:3px 4px;background:var(--bg2);border:1px solid var(--border2);color:var(--text);border-radius:4px">
       <input type="number" data-f="intervalo" min="0" max="600" value="${r.intervaloMinMin || 0}" title="Intervalo mínimo (min) entre repetições da MESMA peça" style="font-family:var(--mono);font-size:11px;padding:3px 4px;background:var(--bg2);border:1px solid var(--border2);color:var(--text);border-radius:4px">

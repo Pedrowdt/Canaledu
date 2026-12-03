@@ -559,7 +559,7 @@
           <div class="prog-info">
             <div class="prog-title" title="${escapeHtml(title)}">${escapeHtml(title)}</div>
             <div class="prog-meta" style="display:flex;align-items:center;gap:4px;flex-wrap:wrap">
-              <span class="tag-duration">⏱ ${dur}</span>
+              <span class="tag-duration">⏱ ${escapeHtml(dur)}</span>
               ${code}
               ${cat}
               ${fxTag}
@@ -1229,7 +1229,7 @@
         const badgeSpan = document.getElementById(item.id);
         const count = badgeSpan ? badgeSpan.textContent : "0";
         const dataFormatada = utils.formatarDiaMes(item.data);
-        tab.innerHTML = `${item.nome} <span style="font-size:10.5px;opacity:0.85">(${dataFormatada})</span> <span class="badge" id="${item.id}">${count}</span>`;
+        tab.innerHTML = `${escapeHtml(item.nome)} <span style="font-size:10.5px;opacity:0.85">(${dataFormatada})</span> <span class="badge" id="${item.id}">${count}</span>`;
       }
     });
   }
@@ -3257,12 +3257,13 @@ domingo;06:00;00:30;Retratos de Fé;RET01;Religioso;inedito
   };
 
   function escapeHtml(str) {
-    if (!str) return '';
+    if (str === null || str === undefined) return '';
     return String(str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;');
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 
   // Inicializa quando o DOM estiver pronto

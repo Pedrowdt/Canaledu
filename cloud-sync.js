@@ -68,6 +68,59 @@ function exigirSemErro(resultado, contexto) {
   }
   return resultado;
 }
+
+// =====================================================
+// REGRAS DE NEGÓCIO POR EMISSORA
+// O Canal Educação continua em shared_data.regras (compatível com a main).
+// As demais emissoras usam a tabela emissora_regras (migration 026), uma
+// linha por emissora. Antes, todas liam e gravavam a mesma shared_data.regras
+// e o ajuste feito numa emissora valia para todas.
+// =====================================================
+const CANAL_EDU_ID = '00000000-0000-0000-0000-000000000001';
+
+function emissoraAtivaIdSync() {
+  return (typeof EmissoraContext !== 'undefined' && EmissoraContext.getEmissoraAtivaId)
+    ? EmissoraContext.getEmissoraAtivaId() : null;
+}
+
+function ehCanalEduAtivo(emissoraId) {
+  return !emissoraId || emissoraId === CANAL_EDU_ID;
+}
+
+// Mesma chave usada por getRegrasStorageKey() em app.js; repetida aqui
+// porque cloud-sync também roda nas telas que não carregam app.js.
+function chaveRegrasAtiva(emissoraId) {
+  if (emissoraId === undefined) emissoraId = emissoraAtivaIdSync();
+  return emissoraId ? `roteiroRegras_${emissoraId}` : 'roteiroRegras';
+}
+
+// Retorna o JSON cru (string) ou null quando ainda não há regras locais.
+function lerRegrasLocaisRaw(emissoraId) {
+  if (emissoraId === undefined) emissoraId = emissoraAtivaIdSync();
+  const proprio = localStorage.getItem(chaveRegrasAtiva(emissoraId));
+  if (proprio != null) return proprio;
+  // Só o Canal Educação herda a chave global legada.
+  return ehCanalEduAtivo(emissoraId) ? localStorage.getItem('roteiroRegras') : null;
+}
+
+function gravarRegrasLocais(regras, emissoraId) {
+  if (emissoraId === undefined) emissoraId = emissoraAtivaIdSync();
+  const json = JSON.stringify(regras || {});
+  gravarLocal(chaveRegrasAtiva(emissoraId), json);
+  // Canal Educação mantém a chave global atualizada para telas/versões antigas.
+  if (ehCanalEduAtivo(emissoraId) && chaveRegrasAtiva(emissoraId) !== 'roteiroRegras') {
+    gravarLocal('roteiroRegras', json);
+  }
+}
+
+// Banco sem a migration 026: a tabela ainda não existe. Não é falha de
+// gravação; as regras ficam só neste navegador até a migration rodar.
+function tabelaRegrasAusente(err) {
+  if (!err) return false;
+  const code = String(err.code || '');
+  return code === '42P01' || code === 'PGRST205' || code === 'PGRST202'
+    || /emissora_regras/i.test(String(err.message || '')) && /does not exist|schema cache|not find/i.test(String(err.message || ''));
+}
 let currentUser = null;
 let scriptsLoaded = false;
 let _origGetItem = typeof Storage !== 'undefined' ? Storage.prototype.getItem : null;
@@ -285,7 +338,7 @@ async function fetchAndMergeCloudData(user) {
 
   const _chaveAtiva = typeof getRoteiroStorageKey === 'function' ? getRoteiroStorageKey() : 'roteiroApp';
   const localRaw    = JSON.parse(localStorage.getItem(_chaveAtiva) || '{}');
-  const localRegras = JSON.parse(localStorage.getItem('roteiroRegras') || '{}');
+  const localRegras = JSON.parse(lerRegrasLocaisRaw(emissoraAtivaId) || '{}');
 
   const sharedEmpty  = !cadastro.pecas.length && !cadastro.programas.length;
   const localHasData = (localRaw.pecas && localRaw.pecas.length) || (localRaw.programas && localRaw.programas.length);
@@ -312,7 +365,7 @@ async function fetchAndMergeCloudData(user) {
     });
     if (rSeed && rSeed.error) console.warn('cloud-sync: falha ao semear shared_data', rSeed.error);
 
-    gravarLocal('roteiroRegras', JSON.stringify(localRegras));
+    gravarRegrasLocais(localRegras, emissoraAtivaId);
   } else {
     // Cadastro manda: o que veio das tabelas relacionais substitui o
     // snapshot local. Para outras emissoras, basePecas/baseProgramas é vazio para
@@ -328,7 +381,24 @@ async function fetchAndMergeCloudData(user) {
     merged.pecas           = unidoInicial.pecas;
     merged.programas       = unidoInicial.programas;
 
-    gravarLocal('roteiroRegras', JSON.stringify(shared?.regras || {}));
+    if (ehCanalEdu) {
+      gravarRegrasLocais(shared?.regras || {}, emissoraAtivaId);
+    } else {
+      // Outras emissoras: regras próprias em emissora_regras. Nunca herdam
+      // shared_data.regras (que pertence ao Canal Educação).
+      const rRegrasEm = await supabaseClient
+        .from('emissora_regras')
+        .select('regras')
+        .eq('emissora_id', emissoraAtivaId)
+        .maybeSingle();
+      if (rRegrasEm && rRegrasEm.error) {
+        if (!tabelaRegrasAusente(rRegrasEm.error)) {
+          console.warn('cloud-sync: falha ao carregar regras da emissora', rRegrasEm.error);
+        }
+      } else if (rRegrasEm && rRegrasEm.data && rRegrasEm.data.regras) {
+        gravarRegrasLocais(rRegrasEm.data.regras, emissoraAtivaId);
+      }
+    }
   }
 
   // Grade agora é por usuário (user_data), permitindo que operadores diferentes
@@ -434,7 +504,7 @@ function patchLocalStorage() {
     // Antes: _origSetItem.call(localStorage, key, value) lançava QuotaExceededError
     // e derrubava a edição. Agora: retenção + poda por cota + fallback, sem exceção.
     gravarLocal(key, value);
-    if (key === getRoteiroStorageKey() || key === 'roteiroRegras') {
+    if (key === getRoteiroStorageKey() || key === 'roteiroRegras' || key === chaveRegrasAtiva()) {
       // Marca "pendente" JÁ AQUI, antes do debounce — se a página for
       // trocada (Roteiro -> Peças e Programas) nos próximos 900ms, essa
       // marca persiste no localStorage e avisa a próxima carga da página
@@ -483,24 +553,42 @@ async function pushToCloud() {
   const emissoraPushId = (typeof EmissoraContext !== 'undefined' && EmissoraContext.getEmissoraAtivaId)
     ? EmissoraContext.getEmissoraAtivaId() : null;
   const app    = JSON.parse(localStorage.getItem(getRoteiroStorageKey(emissoraPushId)) || '{}');
-  const regras = JSON.parse(localStorage.getItem('roteiroRegras') || '{}');
+  const regrasRaw = lerRegrasLocaisRaw(emissoraPushId);
+  const regras = JSON.parse(regrasRaw || '{}');
+  const pushCanalEdu = ehCanalEduAtivo(emissoraPushId);
 
   setSyncStatus('Sincronizando...');
   try {
-    const rRegras = await supabaseClient
-      .from('shared_data')
-      .update({
-        // pecas/programas NÃO vão mais daqui: o cadastro relacional
-        // (tela Peças e Programas) é a fonte da verdade e chega em
-        // shared_data pelo espelho no banco.
-        // grade também NÃO vai mais daqui: cada usuário salva sua própria
-        // grade em user_data para que operadores em semanas distintas não colidam.
+    if (pushCanalEdu) {
+      const rRegras = await supabaseClient
+        .from('shared_data')
+        .update({
+          // pecas/programas NÃO vão mais daqui: o cadastro relacional
+          // (tela Peças e Programas) é a fonte da verdade e chega em
+          // shared_data pelo espelho no banco.
+          // grade também NÃO vai mais daqui: cada usuário salva sua própria
+          // grade em user_data para que operadores em semanas distintas não colidam.
+          regras: regras,
+          updated_by: currentUser.id,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', WORKSPACE_ID);
+      exigirSemErro(rRegras, 'regras (shared_data)');
+    } else if (regrasRaw != null) {
+      // Só envia quando há regras locais desta emissora: um '{}' vazio
+      // apagaria na nuvem regras que este navegador ainda não baixou.
+      const rRegrasEm = await supabaseClient.from('emissora_regras').upsert({
+        emissora_id: emissoraPushId,
         regras: regras,
         updated_by: currentUser.id,
         updated_at: new Date().toISOString(),
-      })
-      .eq('id', WORKSPACE_ID);
-    exigirSemErro(rRegras, 'regras (shared_data)');
+      }, { onConflict: 'emissora_id' });
+      if (rRegrasEm && rRegrasEm.error && tabelaRegrasAusente(rRegrasEm.error)) {
+        console.warn('cloud-sync: tabela emissora_regras ausente (aplique a migration 026); regras mantidas só neste navegador.');
+      } else {
+        exigirSemErro(rRegrasEm, 'regras (emissora_regras)');
+      }
+    }
 
     const dadosUsuario = {
       roteiros: app.roteiros || {},
@@ -555,6 +643,9 @@ function setupRealtime() {
       { event: 'UPDATE', schema: 'public', table: 'shared_data', filter: `id=eq.${WORKSPACE_ID}` },
       (payload) => {
         if (!payload.new || payload.new.updated_by === currentUser.id) return; // ignora a própria escrita
+        // shared_data é o espelho do Canal Educação: não pode alimentar
+        // peças, programas nem regras de outra emissora.
+        if (!ehCanalEduAtivo(emissoraAtivaIdSync())) return;
 
         const appStorageKey = getRoteiroStorageKey();
         const app = JSON.parse(localStorage.getItem(appStorageKey) || '{}');
@@ -603,7 +694,7 @@ function setupRealtime() {
         // Grade agora é por usuário (user_data), portanto alterações em
         // shared_data vindas de outro usuário NÃO alteram a grade deste usuário.
         gravarLocal(appStorageKey, JSON.stringify(app));
-        gravarLocal('roteiroRegras', JSON.stringify(payload.new.regras || {}));
+        gravarRegrasLocais(payload.new.regras || {});
 
         if (typeof state !== 'undefined') {
           state.pecas     = app.pecas;

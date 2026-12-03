@@ -314,10 +314,10 @@ console.log('016 dados da emissora obtidos:', rObter.rows[0].dados);
 // 3. Testa a atualização de nome, cor e logo da emissora
 const rAtualizar = await db.query(`
   select public.fn_admin_atualizar_emissora(
-    '${idAdmin}'::uuid,
-    'TV Brasil Central - Atualizada',
-    '#059669',
-    'https://exemplo.com/logo-tbc.png'
+    p_emissora_id := '${idAdmin}'::uuid,
+    p_nome        := 'TV Brasil Central - Atualizada',
+    p_cor         := '#059669',
+    p_logo_url    := 'https://exemplo.com/logo-tbc.png'
   ) as resultado;
 `);
 console.log('016 emissora atualizada:', rAtualizar.rows[0].resultado);
@@ -329,6 +329,16 @@ const rConfirma = await db.query(`
   where id = '${idAdmin}'::uuid;
 `);
 console.log('016 conferência no banco:', JSON.stringify(rConfirma.rows[0]));
+// A chamada antiga era posicional e trocava os campos (slug virava "059669"
+// e a URL do logo ia para cor_primaria). Com parâmetros nomeados, cada
+// valor precisa cair na coluna certa.
+{
+  const r016 = rConfirma.rows[0];
+  if (r016.cor_primaria !== '#059669') throw new Error('016 falhou: cor_primaria gravada errada: ' + r016.cor_primaria);
+  if (r016.logo_url !== 'https://exemplo.com/logo-tbc.png') throw new Error('016 falhou: logo_url gravado errado: ' + r016.logo_url);
+  const slug016 = (await db.query(`select slug from public.emissoras where id = '${idAdmin}'::uuid`)).rows[0].slug;
+  if (slug016 !== 'tbc-admin') throw new Error('016 falhou: slug foi alterado sem ter sido informado: ' + slug016);
+}
 console.log('016 validado com sucesso ✓\n');
 
 
@@ -691,3 +701,103 @@ const rCol025 = await db.query(`
 if (rCol025.rows.length !== 1) throw new Error('025 falhou: coluna user_data.grade_publicada não existe.');
 console.log('025 coluna user_data.grade_publicada ✓');
 console.log('025 validado com sucesso ✓\n');
+
+
+// =====================================================
+// 026 — Segurança e isolamento entre emissoras
+// =====================================================
+console.log('--- Testando migration 026_seguranca_isolamento_emissoras.sql ---');
+// O stub inicial de shared_data não tem a coluna regras (o schema real tem).
+await q(`alter table public.shared_data add column if not exists regras jsonb default '{}'::jsonb;`);
+const sql026 = readFileSync(new URL('./026_seguranca_isolamento_emissoras.sql', import.meta.url), 'utf8');
+await db.exec(sql026);
+await db.exec(sql026); // idempotente
+console.log('026 aplicado (2x) ✓');
+
+// 1) Edição de emissora: valida cor/logo e devolve o que ficou gravado
+const idTbc026 = (await db.query(`select id from public.emissoras where slug = 'tbc-admin' limit 1`)).rows[0].id;
+async function esperaErro026(sql, trecho, rotulo) {
+  try { await db.query(sql); } catch (e) {
+    if (!String(e.message).includes(trecho)) throw new Error(`026 ${rotulo}: erro inesperado: ${e.message}`);
+    return;
+  }
+  throw new Error(`026 falhou: ${rotulo} deveria ter sido recusado.`);
+}
+// Exatamente a chamada posicional trocada que corrompia os dados
+await esperaErro026(`
+  select public.fn_admin_atualizar_emissora('${idTbc026}'::uuid, 'TBC', '#059669', 'https://exemplo.com/logo.png')`,
+  'Cor inválida', 'URL do logo no campo de cor');
+await esperaErro026(`
+  select public.fn_admin_atualizar_emissora(p_emissora_id := '${idTbc026}'::uuid, p_nome := 'TBC', p_logo_url := 'javascript:alert(1)')`,
+  'logo inválido', 'logo com javascript:');
+const rUpd026 = (await db.query(`
+  select public.fn_admin_atualizar_emissora(
+    p_emissora_id := '${idTbc026}'::uuid, p_nome := '  TV Brasil Central  ',
+    p_cor := '#0A0', p_logo_url := '') as r`)).rows[0].r;
+if (rUpd026.nome !== 'TV Brasil Central' || rUpd026.cor_primaria !== '#0A0' || rUpd026.logo_url !== null || rUpd026.slug !== 'tbc-admin') {
+  throw new Error('026 falhou: retorno não reflete o registro gravado: ' + JSON.stringify(rUpd026));
+}
+console.log('026 edição de emissora valida cor/logo e devolve o registro gravado ✓');
+
+// 2) e 3) RLS — auth.uid() passa a aceitar um usuário de teste por sessão
+await q(`
+  create or replace function auth.uid() returns uuid language sql stable as $$
+    select coalesce(nullif(current_setting('test.uid', true), ''), '00000000-0000-0000-0000-000000000001')::uuid
+  $$;
+  insert into auth.users (id, email) values ('00000000-0000-0000-0000-000000000026', 'so_gov@teste.com')
+    on conflict (id) do nothing;
+  insert into public.usuarios_emissoras (usuario_id, emissora_id, papel, ativo)
+    values ('00000000-0000-0000-0000-000000000026', '${govId}', 'operador', true)
+    on conflict (usuario_id, emissora_id) do nothing;
+  grant usage on schema public, auth to authenticated;
+  grant execute on all functions in schema public to authenticated;
+  grant execute on all functions in schema auth to authenticated;
+  grant select, update, insert on public.shared_data to authenticated;
+  grant select on public.emissoras, public.usuarios_emissoras, public.superadmins to authenticated;
+`);
+async function comoUsuario026(uid, fn) {
+  await q(`set test.uid = '${uid}'; set role authenticated;`);
+  try { return await fn(); } finally { await q(`reset role; reset test.uid;`); }
+}
+const SO_GOV = '00000000-0000-0000-0000-000000000026';
+
+// shared_data: usuário só da TV Gov não lê nem grava o espelho do Canal Educação
+await comoUsuario026(SO_GOV, async () => {
+  const n = (await db.query(`select count(*)::int as n from public.shared_data`)).rows[0].n;
+  if (n !== 0) throw new Error('026 falhou: usuário sem acesso ao Canal Educação leu shared_data.');
+  await db.query(`update public.shared_data set regras = '{"invasao":true}' where id = 'workspace'`);
+});
+const regrasCE026 = (await db.query(`select regras from public.shared_data where id = 'workspace'`)).rows[0].regras || {};
+if (regrasCE026.invasao) throw new Error('026 falhou: usuário sem acesso ao Canal Educação gravou shared_data.');
+// Usuário com acesso ao Canal Educação continua lendo normalmente
+await comoUsuario026('00000000-0000-0000-0000-000000000001', async () => {
+  const n = (await db.query(`select count(*)::int as n from public.shared_data`)).rows[0].n;
+  if (n !== 1) throw new Error('026 falhou: usuário do Canal Educação perdeu acesso a shared_data.');
+});
+console.log('026 shared_data restrita a quem tem acesso ao Canal Educação ✓');
+
+// emissora_regras: cada emissora só vê e grava as próprias regras
+await comoUsuario026(SO_GOV, async () => {
+  await db.query(`insert into public.emissora_regras (emissora_id, regras) values ('${govId}', '{"maxChamadas":3}')
+                  on conflict (emissora_id) do update set regras = excluded.regras`);
+  let barrou = false;
+  try {
+    await db.query(`insert into public.emissora_regras (emissora_id, regras) values ('${CE_ID}', '{"maxChamadas":99}')`);
+  } catch (e) { barrou = /row-level security|violates/i.test(e.message); }
+  if (!barrou) throw new Error('026 falhou: usuário da TV Gov gravou regras do Canal Educação.');
+  const vis = (await db.query(`select emissora_id::text as id from public.emissora_regras`)).rows.map(r => r.id);
+  if (vis.length !== 1 || vis[0] !== govId) throw new Error('026 falhou: regras visíveis fora da emissora: ' + vis.join(','));
+});
+const regrasGov026 = (await db.query(`select regras from public.emissora_regras where emissora_id = '${govId}'`)).rows[0].regras;
+if (regrasGov026.maxChamadas !== 3) throw new Error('026 falhou: regras da TV Gov não foram gravadas.');
+console.log('026 regras isoladas por emissora ✓');
+
+// O espelho (trigger SECURITY DEFINER) continua funcionando sob RLS
+const antes026 = (await db.query(`select jsonb_array_length(pecas) as n from public.shared_data where id = 'workspace'`)).rows[0].n;
+await comoUsuario026('00000000-0000-0000-0000-000000000001', async () => {
+  await db.query(`select public.fn_salvar_pecas('[{"code":"026CE","descricao":"PECA 026","tempo":"00:00:10","type":"ECHE"}]'::jsonb, '{}'::text[], '${CE_ID}'::uuid)`);
+});
+const depois026 = (await db.query(`select jsonb_array_length(pecas) as n from public.shared_data where id = 'workspace'`)).rows[0].n;
+if (depois026 !== antes026 + 1) throw new Error(`026 falhou: espelho não atualizou sob RLS (${antes026} -> ${depois026}).`);
+console.log('026 espelho do cadastro continua atualizando sob RLS ✓');
+console.log('026 validado com sucesso ✓\n');
