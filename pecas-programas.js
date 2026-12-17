@@ -1295,7 +1295,7 @@ function render(){
     if(filtroStatusAtivo === 'ATIVOS' && p.ativo === false) return false;
     if(filtroStatusAtivo === 'INATIVOS' && p.ativo !== false) return false;
     if (isPecas && activeCat !== 'ALL' && p.categoria !== activeCat && !( !p.categoria && p.type === activeCat)) return false;
-    if(q)return (p.code||'').toLowerCase().includes(q)||(p.descricao||'').toLowerCase().includes(q)||(p.type||'').toLowerCase().includes(q);
+    if(q)return (p.code||'').toLowerCase().includes(q)||(p.descricao||'').toLowerCase().includes(q)||(p.type||'').toLowerCase().includes(q)||(p.tempo||'').toLowerCase().includes(q);
     return true;
   });
 
@@ -2018,6 +2018,30 @@ function exportJSON(){
     : {version:'1.0',exportedAt:new Date().toISOString(),total:list.length,programas:list.map(p=>({code:p.code,descricao:p.descricao,tempo:p.tempo,midia:p.midia,type:p.type,assinatura:p.assinatura||[]}))};
   const a=Object.assign(document.createElement('a'),{href:URL.createObjectURL(new Blob([JSON.stringify(out,null,2)],{type:'application/json'})),download:isPecas?'pecas-insercao.json':'programas.json'});
   a.click();
+}
+
+function exportXLSX(){
+  if (!window.XLSX) { showToast('Biblioteca XLSX não carregada', true); return; }
+  const isPecas = activeTab === 'pecas';
+  const list = items();
+  if (!list.length) { showToast('Nada para exportar nesta aba', true); return; }
+  // Cabeçalhos compatíveis com a importação (detectColunas), permitindo reimportar o arquivo.
+  const rows = isPecas
+    ? list.map(p => ({
+        'CODE': p.code || '', 'DESCRIÇÃO': p.descricao || '', 'TEMPO': p.tempo || '',
+        'TYPE': p.type || '', 'CATEGORIA': p.categoria || '', 'VALIDADE': p.validade || '',
+        'HORÁRIO': horLabel(p) === '—' ? '' : horLabel(p), 'OBS': p.obs || '',
+        'MÍDIA': p.midia || '', 'ATIVO': p.ativo === false ? 'Não' : 'Sim',
+      }))
+    : list.map(p => ({
+        'CODE': p.code || '', 'DESCRIÇÃO': p.descricao || '', 'TEMPO': p.tempo || '',
+        'TYPE': p.type || '', 'FAIXA OCUPADA': p.faixaOcupada || '', 'MÍDIA': p.midia || '',
+        'ASSINATURA': (p.assinatura || []).join(', '), 'ATIVO': p.ativo === false ? 'Não' : 'Sim',
+      }));
+  const ws = window.XLSX.utils.json_to_sheet(rows);
+  const wb = window.XLSX.utils.book_new();
+  window.XLSX.utils.book_append_sheet(wb, ws, isPecas ? 'Peças' : 'Programas');
+  window.XLSX.writeFile(wb, (isPecas ? 'pecas-insercao-' : 'programas-') + new Date().toISOString().slice(0, 10) + '.xlsx');
 }
 
 // =====================================================

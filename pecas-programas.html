@@ -339,6 +339,7 @@ body.theme-hicontrast .topnav{border-bottom:1px solid #fff}
     <div id="alert-box"></div>
     <div class="sidebar-footer">
       <button class="btn-outline" onclick="exportJSON()">⭳ Exportar JSON</button>
+      <button class="btn-outline" onclick="exportXLSX()">⭳ Exportar XLSX</button>
     </div>
   </div>
 
@@ -362,7 +363,7 @@ body.theme-hicontrast .topnav{border-bottom:1px solid #fff}
         <div class="search-bar" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <div class="search-wrap" style="flex:1;min-width:240px">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-        <input id="search" placeholder="Buscar código, descrição ou type…" oninput="render()">
+        <input id="search" placeholder="Buscar código, descrição, type ou tempo…" oninput="render()">
       </div>
       <select id="filter-status-ativo" class="btn-outline" style="width:auto;cursor:pointer;padding:4px 8px;font-size:12px;background:#fff" onchange="setStatusFilter(this.value)" title="Filtrar por status ativo/inativo">
         <option value="ALL">Status: Todos</option>
